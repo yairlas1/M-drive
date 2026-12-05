@@ -50,6 +50,10 @@ function mapFirebaseAuthError(err: unknown): string {
   if (code === 'auth/invalid-email') {
     return 'כתובת האימייל אינה תקינה.';
   }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return `הדומיין (${host}) עדיין אינו מאושר ב-Firebase. יש להוסיף אותו ב-Firebase Console תחת Authentication ← Settings ← Authorized domains.`;
+  }
   if (code === 'auth/too-many-requests') {
     return 'בוצעו ניסיונות התחברות רבים מדי. נא להמתין מעט ולנסות שוב.';
   }

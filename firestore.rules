@@ -64,6 +64,13 @@ service cloud.firestore {
       return !(key in data) || ((data[key] is number || data[key] is int) && data[key] >= minVal && data[key] <= maxVal);
     }
 
+    function isSafeImageUrl(val, maxLen) {
+      return val is string
+        && val.size() >= 1
+        && val.size() <= maxLen
+        && val.matches('^(https?://[^\\s]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$');
+    }
+
     // ---------------------------------------------------------
     // Entity Validation Blueprints (Anti-Update-Gap)
     // ---------------------------------------------------------
@@ -112,7 +119,7 @@ service cloud.firestore {
         && isOptionalString(data, 'testUntil', 20)
         && (!('ownershipType' in data) || data.ownershipType in ['פרטית', 'ליסינג', 'השכרה', 'חברה'])
         && isOptionalString(data, 'description', 3000)
-        && isOptionalString(data, 'mainImageUrl', 1000)
+        && (!('mainImageUrl' in data) || isSafeImageUrl(data.mainImageUrl, 150000))
         && data.status in ['available', 'reserved', 'sold']
         && data.featured is bool
         && isValidId(data.createdBy)
@@ -145,7 +152,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['vehicleId', 'storagePath', 'url', 'order', 'isPrimary', 'uploadedBy', 'createdAt'])
         && isValidId(data.vehicleId)
         && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500
-        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && isSafeImageUrl(data.url, 320000)
         && data.order is int && data.order >= 0 && data.order <= 200
         && data.isPrimary is bool
         && isValidId(data.uploadedBy)

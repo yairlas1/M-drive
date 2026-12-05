@@ -157,8 +157,8 @@ export function AdminInventoryPage() {
                   return (
                     <tr key={veh.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-14 h-10 rounded bg-slate-100 overflow-hidden shrink-0">
+                        <Link to={`/admin/vehicles/${veh.id}/edit`} className="flex items-center gap-3 group">
+                          <div className="w-14 h-10 rounded bg-slate-100 overflow-hidden shrink-0 border border-slate-200 flex items-center justify-center text-[10px] text-slate-400">
                             {veh.mainImageUrl ? (
                               <img
                                 src={veh.mainImageUrl}
@@ -166,17 +166,19 @@ export function AdminInventoryPage() {
                                 referrerPolicy="no-referrer"
                                 className="w-full h-full object-cover"
                               />
-                            ) : null}
+                            ) : (
+                              <span>אין תמונה</span>
+                            )}
                           </div>
                           <div>
-                            <p className="font-semibold text-slate-900">
+                            <p className="font-semibold text-slate-900 group-hover:text-emerald-700 transition-colors">
                               {veh.make} {veh.model} {veh.trim || ''}
                             </p>
                             {canViewProfit && fin?.licensePlate && (
                               <p className="text-xs text-slate-500 font-mono tabular-nums">{fin.licensePlate}</p>
                             )}
                           </div>
-                        </div>
+                        </Link>
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-600 tabular-nums">
                         {veh.year} · {formatNumber(veh.mileage)} ק״מ · יד {veh.hand}

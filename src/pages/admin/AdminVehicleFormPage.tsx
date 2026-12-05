@@ -13,6 +13,8 @@ import {
   AlertCircle,
   Loader2,
   Sparkles,
+  Link2,
+  ImagePlus,
 } from 'lucide-react';
 import {
   fetchVehicleById,
@@ -23,10 +25,16 @@ import {
   updateVehiclePublic,
   upsertVehiclePrivateFinancial,
   addVehicleImageRecord,
+  setPrimaryVehicleImage,
   deleteVehicleImageRecord,
   createExpense,
 } from '../../services/firestoreService';
-import { uploadVehicleImage, deleteVehicleStorageFile } from '../../services/storageService';
+import {
+  uploadVehicleImage,
+  prepareLocalVehicleImage,
+  deleteVehicleStorageFile,
+  isValidImageUrlInput,
+} from '../../services/storageService';
 import { lookupVehicleByPlate } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -41,6 +49,31 @@ import {
   EXPENSE_CATEGORY_LABELS,
   formatCurrencyILS,
 } from '../../types/mdrive';
+
+interface PendingVehicleImage {
+  tempId: string;
+  storagePath: string;
+  url: string;
+  thumbnailUrl: string;
+  isPrimary: boolean;
+}
+
+function formatFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const raw = err.message;
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error?.toLowerCase().includes('permission')) {
+        return 'אין הרשאה לבצע פעולה זו. ודא שהתחברת עם חשבון המנהל.';
+      }
+      if (parsed.error) return parsed.error;
+    } catch {
+      // fall through
+    }
+  }
+  return raw || fallback;
+}
 
 export function AdminVehicleFormPage() {
   const { id } = useParams<{ id: string }>();
@@ -87,6 +120,11 @@ export function AdminVehicleFormPage() {
 
   // Images & Expenses
   const [images, setImages] = useState<VehicleImage[]>([]);
+  const [pendingImages, setPendingImages] = useState<PendingVehicleImage[]>([]);
+  const [imageUrlInput, setImageUrlInput] = useState('');
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [imageSuccess, setImageSuccess] = useState<string | null>(null);
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const [newExpCategory, setNewExpCategory] = useState<ExpenseCategory>('mechanical');
@@ -405,56 +443,202 @@ export function AdminVehicleFormPage() {
         setSuccessMsg('פרטי הרכב נשמרו בהצלחה.');
       } else {
         const newId = await createVehicleWithFinancials(publicData, privateData);
+        for (let i = 0; i < pendingImages.length; i++) {
+          const item = pendingImages[i];
+          await addVehicleImageRecord(
+            newId,
+            item.storagePath,
+            item.url,
+            i,
+            item.isPrimary,
+            item.thumbnailUrl
+          );
+        }
+        setPendingImages([]);
         navigate(`/admin/vehicles/${newId}/edit`, { replace: true });
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'שגיאה בשמירת הרכב.');
+      setError(formatFriendlyError(err, 'שגיאה בשמירת הרכב.'));
     } finally {
       setSaving(false);
     }
   };
 
   const handleImageUpload = async (files: FileList | null) => {
-    if (!files || !id) return;
-    setError(null);
+    if (!files || files.length === 0) return;
+    setImageError(null);
+    setImageSuccess(null);
+
+    let addedCount = 0;
+    const baseOrder = isEdit ? images.length : pendingImages.length;
+
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
       try {
-        setUploadPercent(0);
-        const { storagePath, url } = await uploadVehicleImage(id, file, setUploadPercent);
-        const isPrimary = images.length === 0 && i === 0;
-        const imgId = await addVehicleImageRecord(id, storagePath, url, images.length + i, isPrimary);
+        setUploadPercent(10);
+        if (isEdit && id) {
+          const { storagePath, url, thumbnailUrl } = await uploadVehicleImage(id, file, setUploadPercent);
+          const isPrimary = images.length === 0 && addedCount === 0;
+          const imgId = await addVehicleImageRecord(
+            id,
+            storagePath,
+            url,
+            baseOrder + i,
+            isPrimary,
+            thumbnailUrl
+          );
+          setImages((prev) => [
+            ...prev,
+            {
+              id: imgId,
+              vehicleId: id,
+              storagePath,
+              url,
+              order: prev.length,
+              isPrimary,
+              uploadedBy: '',
+            },
+          ]);
+        } else {
+          const prepared = await prepareLocalVehicleImage(file, setUploadPercent);
+          const isPrimary = pendingImages.length === 0 && addedCount === 0;
+          setPendingImages((prev) => [
+            ...prev,
+            {
+              tempId: `tmp_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+              storagePath: prepared.storagePath,
+              url: prepared.url,
+              thumbnailUrl: prepared.thumbnailUrl,
+              isPrimary: prev.length === 0 ? true : isPrimary,
+            },
+          ]);
+        }
+        addedCount++;
+      } catch (err) {
+        setImageError(formatFriendlyError(err, 'שגיאה בהעלאת תמונה.'));
+      } finally {
+        setUploadPercent(null);
+      }
+    }
+
+    if (addedCount > 0) {
+      setImageSuccess(
+        isEdit
+          ? addedCount === 1
+            ? 'התמונה נוספה ונשמרה לרכב.'
+            : `${addedCount} תמונות נוספו ונשמרו לרכב.`
+          : addedCount === 1
+            ? 'התמונה צורפה ותישמר עם יצירת הרכב.'
+            : `${addedCount} תמונות צורפו ויישמרו עם יצירת הרכב.`
+      );
+    }
+  };
+
+  const handleAddImageByUrl = async () => {
+    setImageError(null);
+    setImageSuccess(null);
+    const validUrl = isValidImageUrlInput(imageUrlInput);
+    if (!validUrl) {
+      setImageError('נא להדביק קישור תמונה תקין המתחיל ב-https://');
+      return;
+    }
+
+    try {
+      setUploadPercent(50);
+      if (isEdit && id) {
+        const isPrimary = images.length === 0;
+        const imgId = await addVehicleImageRecord(
+          id,
+          'external_url',
+          validUrl,
+          images.length,
+          isPrimary,
+          validUrl
+        );
         setImages((prev) => [
           ...prev,
           {
             id: imgId,
             vehicleId: id,
-            storagePath,
-            url,
+            storagePath: 'external_url',
+            url: validUrl,
             order: prev.length,
             isPrimary,
             uploadedBy: '',
           },
         ]);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'שגיאה בהעלאת תמונה.');
-      } finally {
-        setUploadPercent(null);
+        setImageSuccess('התמונה נוספה מהקישור.');
+      } else {
+        setPendingImages((prev) => [
+          ...prev,
+          {
+            tempId: `tmp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+            storagePath: 'external_url',
+            url: validUrl,
+            thumbnailUrl: validUrl,
+            isPrimary: prev.length === 0,
+          },
+        ]);
+        setImageSuccess('התמונה צורפה ותישמר עם יצירת הרכב.');
       }
+      setImageUrlInput('');
+    } catch (err) {
+      setImageError(formatFriendlyError(err, 'שגיאה בהוספת התמונה מהקישור.'));
+    } finally {
+      setUploadPercent(null);
     }
   };
 
   const handleSetPrimaryImage = async (img: VehicleImage) => {
     if (!id) return;
-    await updateVehiclePublic(id, { mainImageUrl: img.url });
-    setImages((prev) => prev.map((item) => ({ ...item, isPrimary: item.id === img.id })));
-    setSuccessMsg('התמונה הראשית עודכנה.');
+    setImageError(null);
+    setImageSuccess(null);
+    try {
+      await setPrimaryVehicleImage(id, img, images);
+      setImages((prev) => prev.map((item) => ({ ...item, isPrimary: item.id === img.id })));
+      setImageSuccess('התמונה הראשית עודכנה.');
+    } catch (err) {
+      setImageError(formatFriendlyError(err, 'שגיאה בעדכון התמונה הראשית.'));
+    }
   };
 
   const handleDeleteImage = async (img: VehicleImage) => {
-    await deleteVehicleImageRecord(img.id);
-    await deleteVehicleStorageFile(img.storagePath);
-    setImages((prev) => prev.filter((item) => item.id !== img.id));
+    if (!id) return;
+    setImageError(null);
+    setImageSuccess(null);
+    try {
+      await deleteVehicleImageRecord(img.id);
+      await deleteVehicleStorageFile(img.storagePath);
+      const remaining = images.filter((item) => item.id !== img.id);
+      if (img.isPrimary) {
+        if (remaining.length > 0) {
+          await setPrimaryVehicleImage(id, remaining[0], remaining);
+          setImages(remaining.map((item, idx) => ({ ...item, isPrimary: idx === 0 })));
+        } else {
+          await updateVehiclePublic(id, { mainImageUrl: '' });
+          setImages([]);
+        }
+      } else {
+        setImages(remaining);
+      }
+      setImageSuccess('התמונה הוסרה.');
+    } catch (err) {
+      setImageError(formatFriendlyError(err, 'שגיאה במחיקת התמונה.'));
+    }
+  };
+
+  const handleSetPendingPrimary = (tempId: string) => {
+    setPendingImages((prev) => prev.map((item) => ({ ...item, isPrimary: item.tempId === tempId })));
+  };
+
+  const handleDeletePendingImage = (tempId: string) => {
+    setPendingImages((prev) => {
+      const next = prev.filter((item) => item.tempId !== tempId);
+      if (next.length > 0 && !next.some((item) => item.isPrimary)) {
+        next[0] = { ...next[0], isPrimary: true };
+      }
+      return next;
+    });
   };
 
   const handleAddExpense = async () => {
@@ -930,6 +1114,172 @@ export function AdminVehicleFormPage() {
           </label>
         </div>
 
+        {/* Vehicle Photos (Available immediately during Creation & Editing) */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingImages(true);
+          }}
+          onDragLeave={() => setIsDraggingImages(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingImages(false);
+            void handleImageUpload(e.dataTransfer.files);
+          }}
+          className={`bg-white rounded-xl border p-6 space-y-4 transition-colors ${
+            isDraggingImages ? 'border-emerald-500 bg-emerald-50/40' : 'border-slate-200'
+          }`}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div>
+              <h3 className="text-base font-bold font-display text-slate-900">תמונות הרכב</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isEdit
+                  ? 'העלה תמונות מהמחשב/נייד או הדבק קישור לתמונה — התמונות נשמרות אוטומטית.'
+                  : 'ניתן לצרף תמונות כבר עכשיו; הן יישמרו אוטומטית עם שמירת הרכב במלאי.'}
+              </p>
+            </div>
+            <label className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer shrink-0">
+              <Upload className="w-3.5 h-3.5" />
+              העלה תמונות מהמכשיר
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => {
+                  void handleImageUpload(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {imageError && (
+            <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{imageError}</span>
+            </div>
+          )}
+
+          {imageSuccess && (
+            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{imageSuccess}</span>
+            </div>
+          )}
+
+          {uploadPercent !== null && (
+            <div className="space-y-1">
+              <div className="text-xs text-emerald-700 font-semibold">מעבד ומעלה תמונה... {uploadPercent}%</div>
+              <div className="h-1.5 rounded bg-slate-100 overflow-hidden">
+                <div className="h-full bg-emerald-600 transition-all" style={{ width: `${uploadPercent}%` }} />
+              </div>
+            </div>
+          )}
+
+          {/* Optional External Image URL Input */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <div className="relative flex-1">
+              <Link2 className="w-4 h-4 text-slate-400 absolute right-3 top-2.5" />
+              <input
+                type="url"
+                dir="ltr"
+                value={imageUrlInput}
+                onChange={(e) => setImageUrlInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleAddImageByUrl();
+                  }
+                }}
+                placeholder="או הדבק קישור לתמונה (https://...)"
+                className="w-full pr-9 pl-3 py-2 rounded-lg border border-slate-200 text-xs text-right focus:outline-none focus:border-emerald-600"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleAddImageByUrl()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              הוסף קישור
+            </button>
+          </div>
+
+          {(isEdit ? images.length === 0 : pendingImages.length === 0) ? (
+            <label className="block border-2 border-dashed border-slate-200 hover:border-emerald-400 rounded-xl py-8 px-4 text-center cursor-pointer transition-colors">
+              <ImagePlus className="w-8 h-8 text-slate-400 mx-auto mb-2" />
+              <p className="text-xs font-semibold text-slate-700">לחץ כאן לבחירת תמונות או גרור תמונות לכאן</p>
+              <p className="text-[11px] text-slate-400 mt-1">JPG, PNG, WebP — מותאם אוטומטית מהמחשב והנייד</p>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={(e) => {
+                  void handleImageUpload(e.target.files);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+            </label>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {isEdit
+                ? images.map((img) => (
+                    <div key={img.id} className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-[4/3] bg-slate-100">
+                      <img src={img.url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      <div className="absolute inset-x-0 bottom-0 p-1.5 bg-black/75 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => void handleSetPrimaryImage(img)}
+                          className={`text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            img.isPrimary ? 'text-amber-400' : 'text-white hover:text-amber-300'
+                          }`}
+                        >
+                          <Star className="w-3 h-3 fill-current" />
+                          {img.isPrimary ? 'ראשית' : 'קבע כראשית'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteImage(img)}
+                          className="text-red-400 hover:text-red-300 cursor-pointer"
+                          title="מחק תמונה"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                : pendingImages.map((img) => (
+                    <div key={img.tempId} className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-[4/3] bg-slate-100">
+                      <img src={img.url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      <div className="absolute inset-x-0 bottom-0 p-1.5 bg-black/75 flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => handleSetPendingPrimary(img.tempId)}
+                          className={`text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                            img.isPrimary ? 'text-amber-400' : 'text-white hover:text-amber-300'
+                          }`}
+                        >
+                          <Star className="w-3 h-3 fill-current" />
+                          {img.isPrimary ? 'ראשית' : 'קבע כראשית'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePendingImage(img.tempId)}
+                          className="text-red-400 hover:text-red-300 cursor-pointer"
+                          title="הסר תמונה"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+            </div>
+          )}
+        </div>
+
         {/* Private Business Financials (Authorized Only) */}
         {canViewProfit && (
           <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
@@ -1029,131 +1379,66 @@ export function AdminVehicleFormPage() {
             className="inline-flex items-center gap-2 px-6 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold cursor-pointer disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
-            {saving ? 'שומר...' : isEdit ? 'שמור שינויים' : 'צור רכב והמשך להעלאת תמונות'}
+            {saving ? 'שומר...' : isEdit ? 'שמור שינויים' : 'שמור והוסף רכב למלאי'}
           </button>
         </div>
       </form>
 
-      {/* Media & Expenses Section (Available once vehicle exists) */}
-      {isEdit && id && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Firebase Storage Uploader */}
-          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold font-display text-slate-900">תמונות הרכב (Firebase Storage)</h3>
-              <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer">
-                <Upload className="w-3.5 h-3.5" />
-                העלה תמונות
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={(e) => void handleImageUpload(e.target.files)}
-                  className="hidden"
-                />
-              </label>
-            </div>
-
-            {uploadPercent !== null && (
-              <div className="space-y-1">
-                <div className="text-xs text-emerald-700 font-semibold">מעלה תמונה... {uploadPercent}%</div>
-                <div className="h-1.5 rounded bg-slate-100 overflow-hidden">
-                  <div className="h-full bg-emerald-600 transition-all" style={{ width: `${uploadPercent}%` }} />
-                </div>
-              </div>
-            )}
-
-            {images.length === 0 ? (
-              <p className="text-xs text-slate-500 py-6 text-center">
-                טרם הועלו תמונות לרכב זה. העלה תמונות מהמחשב או הנייד.
-              </p>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {images.map((img) => (
-                  <div key={img.id} className="relative group rounded-lg overflow-hidden border border-slate-200 aspect-[4/3]">
-                    <img src={img.url} alt="" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                    <div className="absolute inset-x-0 bottom-0 p-1.5 bg-black/70 flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => void handleSetPrimaryImage(img)}
-                        className={`text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                          img.isPrimary ? 'text-amber-400' : 'text-white hover:text-amber-300'
-                        }`}
-                      >
-                        <Star className="w-3 h-3 fill-current" />
-                        {img.isPrimary ? 'ראשית' : 'קבע כראשית'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteImage(img)}
-                        className="text-red-400 hover:text-red-300 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+      {/* Vehicle Expenses Tracker (Available once vehicle exists) */}
+      {isEdit && id && canViewProfit && (
+        <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
+          <h3 className="text-base font-bold font-display text-slate-900">הוצאות השבחה לרכב</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select
+              value={newExpCategory}
+              onChange={(e) => setNewExpCategory(e.target.value as ExpenseCategory)}
+              className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+            >
+              {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, lbl]) => (
+                <option key={k} value={k}>
+                  {lbl}
+                </option>
+              ))}
+            </select>
+            <input
+              type="number"
+              placeholder="סכום (₪)"
+              value={newExpAmount}
+              onChange={(e) => setNewExpAmount(e.target.value)}
+              className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs tabular-nums"
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddExpense()}
+              className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              הוסף הוצאה
+            </button>
           </div>
+          <input
+            type="text"
+            placeholder="פירוט הוצאה (מוסך, פחחות, טסט...)"
+            value={newExpDesc}
+            onChange={(e) => setNewExpDesc(e.target.value)}
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+          />
 
-          {/* Vehicle Expenses Tracker */}
-          {canViewProfit && (
-            <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-              <h3 className="text-base font-bold font-display text-slate-900">הוצאות השבחה לרכב</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
-                  value={newExpCategory}
-                  onChange={(e) => setNewExpCategory(e.target.value as ExpenseCategory)}
-                  className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs bg-white"
-                >
-                  {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, lbl]) => (
-                    <option key={k} value={k}>
-                      {lbl}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="number"
-                  placeholder="סכום (₪)"
-                  value={newExpAmount}
-                  onChange={(e) => setNewExpAmount(e.target.value)}
-                  className="px-2.5 py-2 rounded-lg border border-slate-200 text-xs tabular-nums"
-                />
-                <button
-                  type="button"
-                  onClick={() => void handleAddExpense()}
-                  className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  הוסף הוצאה
-                </button>
-              </div>
-              <input
-                type="text"
-                placeholder="פירוט הוצאה (מוסך, פחחות, טסט...)"
-                value={newExpDesc}
-                onChange={(e) => setNewExpDesc(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
-              />
-
-              {expenses.length === 0 ? (
-                <p className="text-xs text-slate-500">אין הוצאות רשומות לרכב זה.</p>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {expenses.map((exp) => (
-                    <div key={exp.id} className="py-2 flex items-center justify-between text-xs">
-                      <div>
-                        <p className="font-semibold text-slate-900">{exp.description}</p>
-                        <p className="text-slate-500">
-                          {EXPENSE_CATEGORY_LABELS[exp.category]} · {exp.expenseDate}
-                        </p>
-                      </div>
-                      <span className="font-bold text-slate-900 tabular-nums">{formatCurrencyILS(exp.amount)}</span>
-                    </div>
-                  ))}
+          {expenses.length === 0 ? (
+            <p className="text-xs text-slate-500">אין הוצאות רשומות לרכב זה.</p>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {expenses.map((exp) => (
+                <div key={exp.id} className="py-2 flex items-center justify-between text-xs">
+                  <div>
+                    <p className="font-semibold text-slate-900">{exp.description}</p>
+                    <p className="text-slate-500">
+                      {EXPENSE_CATEGORY_LABELS[exp.category]} · {exp.expenseDate}
+                    </p>
+                  </div>
+                  <span className="font-bold text-slate-900 tabular-nums">{formatCurrencyILS(exp.amount)}</span>
                 </div>
-              )}
+              ))}
             </div>
           )}
         </div>

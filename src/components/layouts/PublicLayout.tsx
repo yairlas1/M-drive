@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, Outlet } from 'react-router-dom';
-import { Menu, X, Shield, Phone, Mail, MapPin } from 'lucide-react';
+import { Menu, X, Shield, Phone, Mail, MapPin, Lock } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSiteSettings } from '../../contexts/SiteSettingsContext';
@@ -172,7 +172,17 @@ export function PublicLayout() {
         </div>
         <div className="border-t border-zinc-900 px-4 sm:px-6 py-5 max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500">
           <span>© {new Date().getFullYear()} M DRIVE. כל הזכויות שמורות.</span>
-          <span>שירות ומכירת רכב מקצועית</span>
+          <div className="flex items-center gap-2">
+            <span>שירות ומכירת רכב מקצועית</span>
+            <Link
+              to="/admin/login"
+              aria-label="כניסת הנהלה"
+              title="כניסת הנהלה"
+              className="text-zinc-700 hover:text-zinc-400 transition-colors p-1"
+            >
+              <Lock className="w-3 h-3" />
+            </Link>
+          </div>
         </div>
       </footer>
     </div>

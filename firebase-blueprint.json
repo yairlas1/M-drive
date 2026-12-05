@@ -48,7 +48,7 @@
         "testUntil": { "type": "string", "maxLength": 20 },
         "ownershipType": { "type": "string", "enum": ["פרטית", "ליסינג", "השכרה", "חברה"] },
         "description": { "type": "string", "maxLength": 3000 },
-        "mainImageUrl": { "type": "string", "maxLength": 1000 },
+        "mainImageUrl": { "type": "string", "maxLength": 150000 },
         "status": { "type": "string", "enum": ["available", "reserved", "sold"] },
         "featured": { "type": "boolean" },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -78,12 +78,12 @@
     },
     "VehicleImage": {
       "title": "VehicleImage",
-      "description": "Gallery image metadata referencing Firebase Storage asset.",
+      "description": "Gallery image metadata referencing Firebase Storage asset or compressed inline image.",
       "type": "object",
       "properties": {
         "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "storagePath": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 320000 },
         "order": { "type": "integer" },
         "isPrimary": { "type": "boolean" },
         "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },

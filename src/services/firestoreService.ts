@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError } from '../lib/firebase';
 import { apiPost } from '../lib/api';
+import { downscaleDataUrlForThumbnail } from './storageService';
 import { DEFAULT_CONTACT_SETTINGS } from '../types/mdrive';
 import type {
   Vehicle,
@@ -95,11 +96,11 @@ export async function createVehicleWithFinancials(
   const vehicleId = generateId('veh');
   const vehiclePayload = cleanPayload({
     ...vehicleInput,
-    year: Number(vehicleInput.year),
+    year: Math.round(Number(vehicleInput.year)),
     price: Number(vehicleInput.price),
-    mileage: Number(vehicleInput.mileage),
-    hand: Number(vehicleInput.hand),
-    horsepower: vehicleInput.horsepower ? Number(vehicleInput.horsepower) : undefined,
+    mileage: Math.round(Number(vehicleInput.mileage)),
+    hand: Math.round(Number(vehicleInput.hand)),
+    horsepower: vehicleInput.horsepower ? Math.round(Number(vehicleInput.horsepower)) : undefined,
     createdBy: uid,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -149,19 +150,19 @@ export async function updateVehiclePublic(
       make: updates.make ?? existing.make,
       model: updates.model ?? existing.model,
       trim: updates.trim ?? existing.trim,
-      year: Number(updates.year ?? existing.year),
+      year: Math.round(Number(updates.year ?? existing.year)),
       price: Number(updates.price ?? existing.price),
-      mileage: Number(updates.mileage ?? existing.mileage),
-      hand: Number(updates.hand ?? existing.hand),
+      mileage: Math.round(Number(updates.mileage ?? existing.mileage)),
+      hand: Math.round(Number(updates.hand ?? existing.hand)),
       engineVolume: updates.engineVolume ?? existing.engineVolume,
-      horsepower: updates.horsepower !== undefined ? Number(updates.horsepower) : existing.horsepower,
+      horsepower: updates.horsepower !== undefined ? Math.round(Number(updates.horsepower)) : existing.horsepower,
       transmission: updates.transmission ?? existing.transmission,
       fuelType: updates.fuelType ?? existing.fuelType,
       color: updates.color ?? existing.color,
       testUntil: updates.testUntil ?? existing.testUntil,
       ownershipType: updates.ownershipType ?? existing.ownershipType,
       description: updates.description ?? existing.description,
-      mainImageUrl: updates.mainImageUrl ?? existing.mainImageUrl,
+      mainImageUrl: updates.mainImageUrl !== undefined ? updates.mainImageUrl : existing.mainImageUrl,
       status: updates.status ?? existing.status,
       featured: updates.featured ?? existing.featured,
       createdBy: existing.createdBy,
@@ -236,7 +237,8 @@ export async function addVehicleImageRecord(
   storagePath: string,
   url: string,
   order: number,
-  isPrimary: boolean
+  isPrimary: boolean,
+  mainImageUrlOverride?: string
 ): Promise<string> {
   const uid = auth.currentUser?.uid;
   if (!uid) throw new Error('נדרשת התחברות.');
@@ -252,11 +254,33 @@ export async function addVehicleImageRecord(
       createdAt: serverTimestamp(),
     });
     if (isPrimary) {
-      await updateVehiclePublic(vehicleId, { mainImageUrl: url });
+      const thumb = mainImageUrlOverride || (await downscaleDataUrlForThumbnail(url));
+      await updateVehiclePublic(vehicleId, { mainImageUrl: thumb });
     }
     return imageId;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `vehicle_images/${imageId}`);
+  }
+}
+
+export async function setPrimaryVehicleImage(
+  vehicleId: string,
+  targetImg: VehicleImage,
+  allImages: VehicleImage[]
+): Promise<void> {
+  try {
+    const thumb = await downscaleDataUrlForThumbnail(targetImg.url);
+    await Promise.all(
+      allImages
+        .filter((img) => img.isPrimary && img.id !== targetImg.id)
+        .map((img) => updateDoc(doc(db, 'vehicle_images', img.id), { isPrimary: false }))
+    );
+    if (!targetImg.isPrimary) {
+      await updateDoc(doc(db, 'vehicle_images', targetImg.id), { isPrimary: true });
+    }
+    await updateVehiclePublic(vehicleId, { mainImageUrl: thumb });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `vehicle_images/${targetImg.id}`);
   }
 }
 
