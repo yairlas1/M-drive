@@ -1,0 +1,6 @@
+{
+  "name": "M DRIVE",
+  "description": "מערכת מקצועית לניהול מגרש רכבים, מכירות, מלאי, לקוחות ושיווק עם אתר לקוחות יוקרתי ומערכת ניהול מאובטחת.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

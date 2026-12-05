@@ -1,0 +1,653 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Pillar 0: Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Hardened Helpers
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && 'email' in request.auth.token
+        && request.auth.token.email.lower() == 'lasrisyair@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isStaff() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'staff'];
+    }
+
+    function isStaffOrAdmin() {
+      return isAdmin() || isStaff();
+    }
+
+    function canViewProfit() {
+      return isAdmin()
+        || (isStaff()
+            && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.canViewProfit == true);
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || ((data[key] is number || data[key] is int) && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    // ---------------------------------------------------------
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // ---------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'canViewProfit', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'role', 'canViewProfit', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && isOptionalString(data, 'phone', 32)
+        && data.role in ['admin', 'staff', 'customer']
+        && data.canViewProfit is bool
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminMarker(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.createdAt is timestamp;
+    }
+
+    function isValidVehicle(data) {
+      return data.keys().hasAll(['make', 'model', 'year', 'price', 'mileage', 'hand', 'transmission', 'fuelType', 'status', 'featured', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'make', 'model', 'trim', 'year', 'price', 'mileage', 'hand',
+          'engineVolume', 'horsepower', 'transmission', 'fuelType', 'color',
+          'testUntil', 'ownershipType', 'description', 'mainImageUrl',
+          'status', 'featured', 'createdBy', 'createdAt', 'updatedAt'
+        ])
+        && data.make is string && data.make.size() >= 1 && data.make.size() <= 60
+        && data.model is string && data.model.size() >= 1 && data.model.size() <= 80
+        && isOptionalString(data, 'trim', 80)
+        && data.year is int && data.year >= 1970 && data.year <= 2035
+        && (data.price is number || data.price is int) && data.price >= 0 && data.price <= 50000000
+        && data.mileage is int && data.mileage >= 0 && data.mileage <= 2000000
+        && data.hand is int && data.hand >= 0 && data.hand <= 20
+        && isOptionalString(data, 'engineVolume', 40)
+        && isOptionalNumber(data, 'horsepower', 0, 3000)
+        && data.transmission in ['אוטומטית', 'ידנית', 'רובוטית', 'חשמלית']
+        && data.fuelType in ['בנזין', 'דיזל', 'היברידי', 'פלאג-אין', 'חשמלי']
+        && isOptionalString(data, 'color', 40)
+        && isOptionalString(data, 'testUntil', 20)
+        && (!('ownershipType' in data) || data.ownershipType in ['פרטית', 'ליסינג', 'השכרה', 'חברה'])
+        && isOptionalString(data, 'description', 3000)
+        && isOptionalString(data, 'mainImageUrl', 1000)
+        && data.status in ['available', 'reserved', 'sold']
+        && data.featured is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleFinancial(data) {
+      return data.keys().hasAll(['vehicleId', 'purchasePrice', 'totalExpenses', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'vehicleId', 'purchasePrice', 'purchaseDate', 'supplierName',
+          'supplierPhone', 'totalExpenses', 'targetProfit', 'licensePlate',
+          'notes', 'updatedBy', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && (data.purchasePrice is number || data.purchasePrice is int) && data.purchasePrice >= 0 && data.purchasePrice <= 50000000
+        && (data.totalExpenses is number || data.totalExpenses is int) && data.totalExpenses >= 0 && data.totalExpenses <= 10000000
+        && isOptionalString(data, 'purchaseDate', 20)
+        && isOptionalString(data, 'supplierName', 120)
+        && isOptionalString(data, 'supplierPhone', 32)
+        && isOptionalNumber(data, 'targetProfit', -5000000, 10000000)
+        && isOptionalString(data, 'licensePlate', 20)
+        && isOptionalString(data, 'notes', 2000)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleImage(data) {
+      return data.keys().hasAll(['vehicleId', 'storagePath', 'url', 'order', 'isPrimary', 'uploadedBy', 'createdAt'])
+        && data.keys().hasOnly(['vehicleId', 'storagePath', 'url', 'order', 'isPrimary', 'uploadedBy', 'createdAt'])
+        && isValidId(data.vehicleId)
+        && data.storagePath is string && data.storagePath.size() >= 1 && data.storagePath.size() <= 500
+        && data.url is string && data.url.size() >= 1 && data.url.size() <= 1000
+        && data.order is int && data.order >= 0 && data.order <= 200
+        && data.isPrimary is bool
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['vehicleId', 'category', 'amount', 'description', 'expenseDate', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['vehicleId', 'category', 'amount', 'description', 'vendor', 'expenseDate', 'createdBy', 'createdAt'])
+        && isValidId(data.vehicleId)
+        && data.category in ['mechanical', 'bodywork', 'licensing', 'detailing', 'marketing', 'other']
+        && (data.amount is number || data.amount is int) && data.amount >= 0 && data.amount <= 5000000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 400
+        && isOptionalString(data, 'vendor', 120)
+        && data.expenseDate is string && data.expenseDate.size() >= 4 && data.expenseDate.size() <= 20
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['fullName', 'phone', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'phone', 'email', 'nationalId', 'city', 'address', 'source', 'notes', 'assignedTo', 'createdBy', 'createdAt', 'updatedAt'])
+        && isOptionalString(data, 'userId', 128)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 32
+        && isOptionalString(data, 'email', 180)
+        && isOptionalString(data, 'nationalId', 20)
+        && isOptionalString(data, 'city', 80)
+        && isOptionalString(data, 'address', 200)
+        && isOptionalString(data, 'source', 60)
+        && isOptionalString(data, 'notes', 2000)
+        && isOptionalString(data, 'assignedTo', 128)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLead(data) {
+      return data.keys().hasAll(['fullName', 'phone', 'source', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'vehicleId', 'vehicleTitle', 'customerId', 'fullName', 'phone',
+          'email', 'message', 'source', 'status', 'assignedTo',
+          'staffReply', 'repliedAt', 'repliedBy', 'repliedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'userId', 128)
+        && isOptionalString(data, 'vehicleId', 128)
+        && isOptionalString(data, 'vehicleTitle', 140)
+        && isOptionalString(data, 'customerId', 128)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 32
+        && isOptionalString(data, 'email', 180)
+        && isOptionalString(data, 'message', 2000)
+        && data.source in ['vehicle_inquiry', 'contact_form', 'financing', 'trade_in', 'campaign', 'manual']
+        && data.status in ['new', 'in_progress', 'meeting_scheduled', 'closed_won', 'closed_lost']
+        && isOptionalString(data, 'assignedTo', 128)
+        && isOptionalString(data, 'staffReply', 2500)
+        && isOptionalString(data, 'repliedAt', 40)
+        && isOptionalString(data, 'repliedBy', 128)
+        && isOptionalString(data, 'repliedByName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrmActivity(data) {
+      return data.keys().hasAll(['type', 'summary', 'completed', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['leadId', 'customerId', 'type', 'summary', 'dueDate', 'completed', 'createdBy', 'createdAt'])
+        && isOptionalString(data, 'leadId', 128)
+        && isOptionalString(data, 'customerId', 128)
+        && data.type in ['call', 'whatsapp', 'meeting', 'test_drive', 'note']
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 1000
+        && isOptionalString(data, 'dueDate', 30)
+        && data.completed is bool
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFinancingRequest(data) {
+      return data.keys().hasAll(['fullName', 'phone', 'requestedAmount', 'downPayment', 'months', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'customerId', 'vehicleId', 'vehicleTitle', 'fullName', 'phone',
+          'email', 'nationalId', 'requestedAmount', 'downPayment', 'months',
+          'annualRatePercent', 'estimatedMonthlyPayment', 'employmentStatus',
+          'monthlyIncome', 'notes', 'status', 'reviewedBy',
+          'staffReply', 'repliedAt', 'repliedBy', 'repliedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'userId', 128)
+        && isOptionalString(data, 'customerId', 128)
+        && isOptionalString(data, 'vehicleId', 128)
+        && isOptionalString(data, 'vehicleTitle', 140)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 32
+        && isOptionalString(data, 'email', 180)
+        && isOptionalString(data, 'nationalId', 20)
+        && (data.requestedAmount is number || data.requestedAmount is int) && data.requestedAmount > 0 && data.requestedAmount <= 20000000
+        && (data.downPayment is number || data.downPayment is int) && data.downPayment >= 0 && data.downPayment <= 20000000
+        && data.months is int && data.months >= 6 && data.months <= 120
+        && isOptionalNumber(data, 'annualRatePercent', 0, 30)
+        && isOptionalNumber(data, 'estimatedMonthlyPayment', 0, 10000000)
+        && isOptionalString(data, 'employmentStatus', 80)
+        && isOptionalNumber(data, 'monthlyIncome', 0, 5000000)
+        && isOptionalString(data, 'notes', 1500)
+        && data.status in ['new', 'reviewing', 'approved', 'declined']
+        && isOptionalString(data, 'reviewedBy', 128)
+        && isOptionalString(data, 'staffReply', 2500)
+        && isOptionalString(data, 'repliedAt', 40)
+        && isOptionalString(data, 'repliedBy', 128)
+        && isOptionalString(data, 'repliedByName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTradeInRequest(data) {
+      return data.keys().hasAll(['fullName', 'phone', 'currentMake', 'currentModel', 'currentYear', 'currentMileage', 'currentHand', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'userId', 'customerId', 'targetVehicleId', 'targetVehicleTitle', 'fullName',
+          'phone', 'email', 'currentLicensePlate', 'currentMake', 'currentModel',
+          'currentTrim', 'currentFuelType', 'currentTransmission', 'currentYear',
+          'currentMileage', 'currentHand', 'conditionNotes', 'estimatedOffer',
+          'status', 'reviewedBy',
+          'staffReply', 'repliedAt', 'repliedBy', 'repliedByName',
+          'createdAt', 'updatedAt'
+        ])
+        && isOptionalString(data, 'userId', 128)
+        && isOptionalString(data, 'customerId', 128)
+        && isOptionalString(data, 'targetVehicleId', 128)
+        && isOptionalString(data, 'targetVehicleTitle', 140)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 32
+        && isOptionalString(data, 'email', 180)
+        && isOptionalString(data, 'currentLicensePlate', 20)
+        && data.currentMake is string && data.currentMake.size() >= 1 && data.currentMake.size() <= 60
+        && data.currentModel is string && data.currentModel.size() >= 1 && data.currentModel.size() <= 80
+        && isOptionalString(data, 'currentTrim', 80)
+        && isOptionalString(data, 'currentFuelType', 40)
+        && isOptionalString(data, 'currentTransmission', 40)
+        && data.currentYear is int && data.currentYear >= 1980 && data.currentYear <= 2035
+        && data.currentMileage is int && data.currentMileage >= 0 && data.currentMileage <= 2000000
+        && data.currentHand is int && data.currentHand >= 0 && data.currentHand <= 20
+        && isOptionalString(data, 'conditionNotes', 1500)
+        && isOptionalNumber(data, 'estimatedOffer', 0, 10000000)
+        && data.status in ['new', 'inspecting', 'offer_sent', 'accepted', 'declined']
+        && isOptionalString(data, 'reviewedBy', 128)
+        && isOptionalString(data, 'staffReply', 2500)
+        && isOptionalString(data, 'repliedAt', 40)
+        && isOptionalString(data, 'repliedBy', 128)
+        && isOptionalString(data, 'repliedByName', 120)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDeal(data) {
+      return data.keys().hasAll(['vehicleId', 'vehicleTitle', 'customerId', 'customerName', 'sellerUid', 'salePrice', 'paymentMethod', 'status', 'dealDate', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'vehicleId', 'vehicleTitle', 'customerId', 'customerName', 'sellerUid',
+          'salePrice', 'paymentMethod', 'financingAmount', 'tradeInAllowance',
+          'depositAmount', 'status', 'notes', 'dealDate', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.vehicleId)
+        && data.vehicleTitle is string && data.vehicleTitle.size() >= 1 && data.vehicleTitle.size() <= 140
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && isValidId(data.sellerUid)
+        && (data.salePrice is number || data.salePrice is int) && data.salePrice >= 0 && data.salePrice <= 50000000
+        && data.paymentMethod in ['cash', 'financing', 'trade_in', 'mixed']
+        && isOptionalNumber(data, 'financingAmount', 0, 50000000)
+        && isOptionalNumber(data, 'tradeInAllowance', 0, 50000000)
+        && isOptionalNumber(data, 'depositAmount', 0, 50000000)
+        && data.status in ['proposal', 'deposit_paid', 'completed', 'cancelled']
+        && isOptionalString(data, 'notes', 1500)
+        && data.dealDate is string && data.dealDate.size() >= 4 && data.dealDate.size() <= 20
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDealPrivateProfit(data) {
+      return data.keys().hasAll(['dealId', 'vehicleId', 'purchasePrice', 'totalExpenses', 'salePrice', 'grossProfit', 'netProfit', 'updatedAt'])
+        && data.keys().hasOnly(['dealId', 'vehicleId', 'purchasePrice', 'totalExpenses', 'salePrice', 'grossProfit', 'netProfit', 'commissionAmount', 'updatedAt'])
+        && isValidId(data.dealId)
+        && isValidId(data.vehicleId)
+        && (data.purchasePrice is number || data.purchasePrice is int) && data.purchasePrice >= 0
+        && (data.totalExpenses is number || data.totalExpenses is int) && data.totalExpenses >= 0
+        && (data.salePrice is number || data.salePrice is int) && data.salePrice >= 0
+        && (data.grossProfit is number || data.grossProfit is int)
+        && (data.netProfit is number || data.netProfit is int)
+        && isOptionalNumber(data, 'commissionAmount', 0, 5000000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublication(data) {
+      return data.keys().hasAll(['title', 'channel', 'budget', 'leadsCount', 'status', 'startDate', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['vehicleId', 'vehicleTitle', 'title', 'channel', 'adCopy', 'budget', 'leadsCount', 'status', 'startDate', 'endDate', 'createdBy', 'createdAt', 'updatedAt'])
+        && isOptionalString(data, 'vehicleId', 128)
+        && isOptionalString(data, 'vehicleTitle', 140)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
+        && data.channel in ['website_hero', 'yad2', 'facebook', 'instagram', 'tiktok', 'google_ads']
+        && isOptionalString(data, 'adCopy', 2000)
+        && (data.budget is number || data.budget is int) && data.budget >= 0 && data.budget <= 10000000
+        && data.leadsCount is int && data.leadsCount >= 0 && data.leadsCount <= 10000000
+        && data.status in ['draft', 'active', 'paused', 'ended']
+        && data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 20
+        && isOptionalString(data, 'endDate', 20)
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteContactSettings(data) {
+      return data.keys().hasAll(['showroomName', 'address', 'phone', 'email', 'hoursWeekdays', 'hoursFriday', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly([
+          'showroomName', 'address', 'phone', 'whatsappPhone', 'email',
+          'hoursWeekdays', 'hoursFriday', 'appointmentNote', 'updatedBy', 'updatedAt'
+        ])
+        && data.showroomName is string && data.showroomName.size() >= 1 && data.showroomName.size() <= 120
+        && data.address is string && data.address.size() >= 2 && data.address.size() <= 200
+        && data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 32
+        && isOptionalString(data, 'whatsappPhone', 32)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && data.hoursWeekdays is string && data.hoursWeekdays.size() >= 2 && data.hoursWeekdays.size() <= 80
+        && data.hoursFriday is string && data.hoursFriday.size() >= 2 && data.hoursFriday.size() <= 80
+        && isOptionalString(data, 'appointmentNote', 300)
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Collection Match Rules
+    // ---------------------------------------------------------
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && ((isSignedIn() && request.auth.uid == userId) || isStaffOrAdmin());
+      allow list: if isStaffOrAdmin();
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && incoming().uid == request.auth.uid && (
+            (incoming().role == 'customer' && incoming().canViewProfit == false && incoming().isActive == true)
+            || isAdmin()
+          ))
+          || isAdmin()
+        );
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isSignedIn() && request.auth.uid == userId));
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidId(userId) && isValidAdminMarker(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /vehicles/{vehicleId} {
+      allow get: if isValidId(vehicleId);
+      allow list: if true;
+      allow create: if isStaffOrAdmin()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaffOrAdmin()
+        && isValidId(vehicleId)
+        && isValidVehicle(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'make', 'model', 'trim', 'year', 'price', 'mileage', 'hand',
+          'engineVolume', 'horsepower', 'transmission', 'fuelType', 'color',
+          'testUntil', 'ownershipType', 'description', 'mainImageUrl',
+          'status', 'featured', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    match /vehicle_private_financials/{vehicleId} {
+      allow get: if isValidId(vehicleId) && canViewProfit();
+      allow list: if canViewProfit();
+      allow create, update: if canViewProfit()
+        && isValidId(vehicleId)
+        && isValidVehicleFinancial(incoming())
+        && incoming().vehicleId == vehicleId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(vehicleId));
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    match /vehicle_images/{imageId} {
+      allow get: if isValidId(imageId);
+      allow list: if true;
+      allow create: if isStaffOrAdmin()
+        && isValidId(imageId)
+        && isValidVehicleImage(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if isStaffOrAdmin()
+        && isValidId(imageId)
+        && isValidVehicleImage(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['order', 'isPrimary']);
+      allow delete: if isStaffOrAdmin() && isValidId(imageId);
+    }
+
+    match /expenses/{expenseId} {
+      allow get: if isValidId(expenseId) && canViewProfit();
+      allow list: if canViewProfit();
+      allow create: if isStaffOrAdmin()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId));
+      allow update: if canViewProfit()
+        && isValidId(expenseId)
+        && isValidExpense(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    match /customers/{customerId} {
+      allow get: if isValidId(customerId) && (isStaffOrAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isStaffOrAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isStaffOrAdmin()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaffOrAdmin()
+        && isValidId(customerId)
+        && isValidCustomer(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(customerId);
+    }
+
+    match /leads/{leadId} {
+      allow get: if isValidId(leadId) && (isStaffOrAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isStaffOrAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('staffReply' in incoming())
+        && !('repliedAt' in incoming())
+        && !('repliedBy' in incoming())
+        && !('repliedByName' in incoming())
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid) || isStaffOrAdmin());
+      allow update: if isStaffOrAdmin()
+        && isValidId(leadId)
+        && isValidLead(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || existing().status != 'closed_won');
+      allow delete: if isAdmin() && isValidId(leadId);
+    }
+
+    match /crm_activities/{activityId} {
+      allow get: if isValidId(activityId) && isStaffOrAdmin();
+      allow list: if isStaffOrAdmin();
+      allow create: if isStaffOrAdmin()
+        && isValidId(activityId)
+        && isValidCrmActivity(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isStaffOrAdmin()
+        && isValidId(activityId)
+        && isValidCrmActivity(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'summary', 'dueDate']);
+      allow delete: if isAdmin() && isValidId(activityId);
+    }
+
+    match /financing_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isStaffOrAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isStaffOrAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isValidFinancingRequest(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('staffReply' in incoming())
+        && !('repliedAt' in incoming())
+        && !('repliedBy' in incoming())
+        && !('repliedByName' in incoming())
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid) || isStaffOrAdmin());
+      allow update: if isStaffOrAdmin()
+        && isValidId(requestId)
+        && isValidFinancingRequest(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !(existing().status in ['approved', 'declined']));
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /trade_in_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isStaffOrAdmin() || (isSignedIn() && existing().userId == request.auth.uid));
+      allow list: if isStaffOrAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isValidId(requestId)
+        && isValidTradeInRequest(incoming())
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && !('staffReply' in incoming())
+        && !('repliedAt' in incoming())
+        && !('repliedBy' in incoming())
+        && !('repliedByName' in incoming())
+        && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid) || isStaffOrAdmin());
+      allow update: if isStaffOrAdmin()
+        && isValidId(requestId)
+        && isValidTradeInRequest(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !(existing().status in ['accepted', 'declined']));
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    match /deals/{dealId} {
+      allow get: if isValidId(dealId) && isStaffOrAdmin();
+      allow list: if isStaffOrAdmin();
+      allow create: if isStaffOrAdmin()
+        && isValidId(dealId)
+        && isValidDeal(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/vehicles/$(incoming().vehicleId))
+        && exists(/databases/$(database)/documents/customers/$(incoming().customerId));
+      allow update: if isStaffOrAdmin()
+        && isValidId(dealId)
+        && isValidDeal(incoming())
+        && incoming().vehicleId == existing().vehicleId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (isAdmin() || !(existing().status in ['completed', 'cancelled']));
+      allow delete: if isAdmin() && isValidId(dealId);
+    }
+
+    match /deal_private_profits/{dealId} {
+      allow get: if isValidId(dealId) && canViewProfit();
+      allow list: if canViewProfit();
+      allow create, update: if canViewProfit()
+        && isValidId(dealId)
+        && isValidDealPrivateProfit(incoming())
+        && incoming().dealId == dealId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(dealId);
+    }
+
+    match /publications/{publicationId} {
+      allow get: if isValidId(publicationId) && (isStaffOrAdmin() || existing().status == 'active');
+      allow list: if isStaffOrAdmin() || resource.data.status == 'active';
+      allow create: if isStaffOrAdmin()
+        && isValidId(publicationId)
+        && isValidPublication(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isStaffOrAdmin()
+        && isValidId(publicationId)
+        && isValidPublication(incoming())
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(publicationId);
+    }
+
+    match /site_settings/{settingId} {
+      allow get: if settingId == 'contact';
+      allow list: if isStaffOrAdmin();
+      allow create, update: if isAdmin()
+        && settingId == 'contact'
+        && isValidSiteContactSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,380 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated platform user with role-based access control.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "role": { "type": "string", "enum": ["admin", "staff", "customer"] },
+        "canViewProfit": { "type": "boolean" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "canViewProfit", "isActive", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Trusted admin lookup document keyed by user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Publicly readable vehicle inventory card and technical specifications.",
+      "type": "object",
+      "properties": {
+        "make": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "model": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "trim": { "type": "string", "maxLength": 80 },
+        "year": { "type": "integer" },
+        "price": { "type": "number" },
+        "mileage": { "type": "integer" },
+        "hand": { "type": "integer" },
+        "engineVolume": { "type": "string", "maxLength": 40 },
+        "horsepower": { "type": "integer" },
+        "transmission": { "type": "string", "enum": ["אוטומטית", "ידנית", "רובוטית", "חשמלית"] },
+        "fuelType": { "type": "string", "enum": ["בנזין", "דיזל", "היברידי", "פלאג-אין", "חשמלי"] },
+        "color": { "type": "string", "maxLength": 40 },
+        "testUntil": { "type": "string", "maxLength": 20 },
+        "ownershipType": { "type": "string", "enum": ["פרטית", "ליסינג", "השכרה", "חברה"] },
+        "description": { "type": "string", "maxLength": 3000 },
+        "mainImageUrl": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["available", "reserved", "sold"] },
+        "featured": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["make", "model", "year", "price", "mileage", "hand", "transmission", "fuelType", "status", "featured", "createdBy", "createdAt", "updatedAt"]
+    },
+    "VehiclePrivateFinancial": {
+      "title": "VehiclePrivateFinancial",
+      "description": "Confidential purchase cost and profit target per vehicle, strictly restricted to profit-authorized staff/admins.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchasePrice": { "type": "number" },
+        "purchaseDate": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "supplierPhone": { "type": "string", "maxLength": 32 },
+        "totalExpenses": { "type": "number" },
+        "targetProfit": { "type": "number" },
+        "licensePlate": { "type": "string", "maxLength": 20 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "purchasePrice", "totalExpenses", "updatedBy", "updatedAt"]
+    },
+    "VehicleImage": {
+      "title": "VehicleImage",
+      "description": "Gallery image metadata referencing Firebase Storage asset.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storagePath": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "order": { "type": "integer" },
+        "isPrimary": { "type": "boolean" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "storagePath", "url", "order", "isPrimary", "uploadedBy", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Reconditioning, licensing, or operational expense tied to a vehicle.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": { "type": "string", "enum": ["mechanical", "bodywork", "licensing", "detailing", "marketing", "other"] },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "vendor": { "type": "string", "maxLength": 120 },
+        "expenseDate": { "type": "string", "maxLength": 20 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "category", "amount", "description", "expenseDate", "createdBy", "createdAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile with isolated PII accessible only to staff/admin or the owning customer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "nationalId": { "type": "string", "maxLength": 20 },
+        "city": { "type": "string", "maxLength": 80 },
+        "address": { "type": "string", "maxLength": 200 },
+        "source": { "type": "string", "maxLength": 60 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "assignedTo": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "phone", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Lead": {
+      "title": "Lead",
+      "description": "Customer inquiry or sales lead linked optionally to a vehicle and customer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehicleTitle": { "type": "string", "maxLength": 140 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "source": { "type": "string", "enum": ["vehicle_inquiry", "contact_form", "financing", "trade_in", "campaign", "manual"] },
+        "status": { "type": "string", "enum": ["new", "in_progress", "meeting_scheduled", "closed_won", "closed_lost"] },
+        "assignedTo": { "type": "string", "maxLength": 128 },
+        "staffReply": { "type": "string", "maxLength": 2500 },
+        "repliedAt": { "type": "string", "maxLength": 40 },
+        "repliedBy": { "type": "string", "maxLength": 128 },
+        "repliedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "phone", "source", "status", "createdAt", "updatedAt"]
+    },
+    "CrmActivity": {
+      "title": "CrmActivity",
+      "description": "CRM call log, meeting, test drive, or follow-up note.",
+      "type": "object",
+      "properties": {
+        "leadId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["call", "whatsapp", "meeting", "test_drive", "note"] },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "dueDate": { "type": "string", "maxLength": 30 },
+        "completed": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "summary", "completed", "createdBy", "createdAt"]
+    },
+    "FinancingRequest": {
+      "title": "FinancingRequest",
+      "description": "Vehicle financing application from customer or staff entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehicleTitle": { "type": "string", "maxLength": 140 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "nationalId": { "type": "string", "maxLength": 20 },
+        "requestedAmount": { "type": "number" },
+        "downPayment": { "type": "number" },
+        "months": { "type": "integer" },
+        "annualRatePercent": { "type": "number" },
+        "estimatedMonthlyPayment": { "type": "number" },
+        "employmentStatus": { "type": "string", "maxLength": 80 },
+        "monthlyIncome": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "status": { "type": "string", "enum": ["new", "reviewing", "approved", "declined"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "staffReply": { "type": "string", "maxLength": 2500 },
+        "repliedAt": { "type": "string", "maxLength": 40 },
+        "repliedBy": { "type": "string", "maxLength": 128 },
+        "repliedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "phone", "requestedAmount", "downPayment", "months", "status", "createdAt", "updatedAt"]
+    },
+    "TradeInRequest": {
+      "title": "TradeInRequest",
+      "description": "Vehicle trade-in valuation request submitted by a customer.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "targetVehicleId": { "type": "string", "maxLength": 128 },
+        "targetVehicleTitle": { "type": "string", "maxLength": 140 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 180 },
+        "currentLicensePlate": { "type": "string", "maxLength": 20 },
+        "currentMake": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "currentModel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currentTrim": { "type": "string", "maxLength": 80 },
+        "currentFuelType": { "type": "string", "maxLength": 40 },
+        "currentTransmission": { "type": "string", "maxLength": 40 },
+        "currentYear": { "type": "integer" },
+        "currentMileage": { "type": "integer" },
+        "currentHand": { "type": "integer" },
+        "conditionNotes": { "type": "string", "maxLength": 1500 },
+        "estimatedOffer": { "type": "number" },
+        "status": { "type": "string", "enum": ["new", "inspecting", "offer_sent", "accepted", "declined"] },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "staffReply": { "type": "string", "maxLength": 2500 },
+        "repliedAt": { "type": "string", "maxLength": 40 },
+        "repliedBy": { "type": "string", "maxLength": 128 },
+        "repliedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "phone", "currentMake", "currentModel", "currentYear", "currentMileage", "currentHand", "status", "createdAt", "updatedAt"]
+    },
+    "Deal": {
+      "title": "Deal",
+      "description": "Sales transaction linking vehicle, customer, and salesperson.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleTitle": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salePrice": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cash", "financing", "trade_in", "mixed"] },
+        "financingAmount": { "type": "number" },
+        "tradeInAllowance": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["proposal", "deposit_paid", "completed", "cancelled"] },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "dealDate": { "type": "string", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleId", "vehicleTitle", "customerId", "customerName", "sellerUid", "salePrice", "paymentMethod", "status", "dealDate", "createdAt", "updatedAt"]
+    },
+    "DealPrivateProfit": {
+      "title": "DealPrivateProfit",
+      "description": "Confidential deal profitability breakdown restricted to admins/profit-authorized managers.",
+      "type": "object",
+      "properties": {
+        "dealId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vehicleId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "purchasePrice": { "type": "number" },
+        "totalExpenses": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "grossProfit": { "type": "number" },
+        "netProfit": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dealId", "vehicleId", "purchasePrice", "totalExpenses", "salePrice", "grossProfit", "netProfit", "updatedAt"]
+    },
+    "Publication": {
+      "title": "Publication",
+      "description": "Marketing campaign or vehicle listing publication tracking.",
+      "type": "object",
+      "properties": {
+        "vehicleId": { "type": "string", "maxLength": 128 },
+        "vehicleTitle": { "type": "string", "maxLength": 140 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "channel": { "type": "string", "enum": ["website_hero", "yad2", "facebook", "instagram", "tiktok", "google_ads"] },
+        "adCopy": { "type": "string", "maxLength": 2000 },
+        "budget": { "type": "number" },
+        "leadsCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "active", "paused", "ended"] },
+        "startDate": { "type": "string", "maxLength": 20 },
+        "endDate": { "type": "string", "maxLength": 20 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "channel", "budget", "leadsCount", "status", "startDate", "createdBy", "createdAt", "updatedAt"]
+    },
+    "SiteContactSettings": {
+      "title": "SiteContactSettings",
+      "description": "Publicly readable showroom contact information editable by dealership admins.",
+      "type": "object",
+      "properties": {
+        "showroomName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "whatsappPhone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "hoursWeekdays": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "hoursFriday": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "appointmentNote": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["showroomName", "address", "phone", "email", "hoursWeekdays", "hoursFriday", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User accounts and role assignments."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Admin role marker documents for zero-spoof RBAC checks."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Publicly readable dealership vehicle inventory."
+    },
+    "/vehicle_private_financials/{vehicleId}": {
+      "schema": { "$ref": "#/entities/VehiclePrivateFinancial" },
+      "description": "Confidential vehicle purchase prices and profit targets."
+    },
+    "/vehicle_images/{imageId}": {
+      "schema": { "$ref": "#/entities/VehicleImage" },
+      "description": "Vehicle gallery images stored in Firebase Storage."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Vehicle reconditioning and operational expenses."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Dealership customer records (PII protected)."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/Lead" },
+      "description": "Customer inquiries and sales leads."
+    },
+    "/crm_activities/{activityId}": {
+      "schema": { "$ref": "#/entities/CrmActivity" },
+      "description": "CRM follow-up activities for leads and customers."
+    },
+    "/financing_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/FinancingRequest" },
+      "description": "Customer financing applications."
+    },
+    "/trade_in_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/TradeInRequest" },
+      "description": "Customer trade-in evaluation requests."
+    },
+    "/deals/{dealId}": {
+      "schema": { "$ref": "#/entities/Deal" },
+      "description": "Sales deals and agreements."
+    },
+    "/deal_private_profits/{dealId}": {
+      "schema": { "$ref": "#/entities/DealPrivateProfit" },
+      "description": "Confidential deal profit breakdown."
+    },
+    "/publications/{publicationId}": {
+      "schema": { "$ref": "#/entities/Publication" },
+      "description": "Marketing publications and ad campaigns."
+    },
+    "/site_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteContactSettings" },
+      "description": "Dealership contact details and public site settings."
+    }
+  }
+}

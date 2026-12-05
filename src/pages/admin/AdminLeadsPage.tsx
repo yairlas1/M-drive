@@ -1,0 +1,249 @@
+import { useEffect, useState } from 'react';
+import { UserCheck, Search, MessageSquareReply, CheckCircle2, Phone } from 'lucide-react';
+import {
+  fetchAllLeads,
+  updateLead,
+  createCustomer,
+  createCrmActivity,
+} from '../../services/firestoreService';
+import { useAuth } from '../../contexts/AuthContext';
+import { DirectReplyModal } from '../../components/admin/DirectReplyModal';
+import {
+  Lead,
+  LeadStatus,
+  LEAD_STATUS_LABELS,
+  LEAD_SOURCE_LABELS,
+  formatPhoneTelHref,
+} from '../../types/mdrive';
+
+export function AdminLeadsPage() {
+  const { user, profile } = useAuth();
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<LeadStatus | 'all'>('all');
+  const [loading, setLoading] = useState(true);
+  const [replyLead, setReplyLead] = useState<Lead | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const list = await fetchAllLeads(100);
+      setLeads(list);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleStatusChange = async (lead: Lead, status: LeadStatus) => {
+    await updateLead(lead, { status });
+    setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, status } : l)));
+  };
+
+  const handleConvertToCustomer = async (lead: Lead) => {
+    if (lead.customerId) return;
+    const customerId = await createCustomer({
+      userId: lead.userId,
+      fullName: lead.fullName,
+      phone: lead.phone,
+      email: lead.email,
+      source: LEAD_SOURCE_LABELS[lead.source],
+      notes: lead.message,
+    });
+    await updateLead(lead, { customerId, status: 'in_progress' });
+    setLeads((prev) =>
+      prev.map((l) => (l.id === lead.id ? { ...l, customerId, status: 'in_progress' } : l))
+    );
+  };
+
+  const handleSaveReply = async (payload: { replyText: string; status: string }) => {
+    if (!replyLead) return;
+    const repliedAt = new Date().toISOString();
+    const repliedBy = user?.uid || '';
+    const repliedByName = profile?.displayName || user?.email || 'צוות M DRIVE';
+    const nextStatus = payload.status as LeadStatus;
+
+    const updates: Partial<Lead> = {
+      status: nextStatus,
+      staffReply: payload.replyText,
+      repliedAt,
+      repliedBy,
+      repliedByName,
+    };
+
+    await updateLead(replyLead, updates);
+    await createCrmActivity({
+      leadId: replyLead.id,
+      customerId: replyLead.customerId,
+      type: 'note',
+      summary: `תגובה לליד (${replyLead.fullName}): ${payload.replyText.slice(0, 400)}`,
+      completed: true,
+    });
+
+    setLeads((prev) =>
+      prev.map((l) => (l.id === replyLead.id ? { ...l, ...updates } : l))
+    );
+    setReplyLead((prev) => (prev ? { ...prev, ...updates } : null));
+  };
+
+  const filtered = leads.filter((l) => {
+    if (statusFilter !== 'all' && l.status !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return `${l.fullName} ${l.phone} ${l.vehicleTitle || ''} ${l.message || ''}`.toLowerCase().includes(q);
+  });
+
+  const leadStatusOptions = Object.entries(LEAD_STATUS_LABELS).map(([value, label]) => ({
+    value,
+    label,
+  }));
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="חיפוש ליד לפי שם, טלפון או רכב..."
+            className="w-full pr-9 pl-3 py-2 rounded-lg bg-white border border-slate-200 text-sm"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as LeadStatus | 'all')}
+          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium"
+        >
+          <option value="all">כל הסטטוסים</option>
+          {Object.entries(LEAD_STATUS_LABELS).map(([k, lbl]) => (
+            <option key={k} value={k}>
+              {lbl}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        {loading ? (
+          <div className="p-8 text-center text-sm text-slate-500">טוען לידים...</div>
+        ) : filtered.length === 0 ? (
+          <div className="p-10 text-center text-sm text-slate-500">לא נמצאו לידים.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-right">
+              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500 font-semibold">
+                <tr>
+                  <th className="px-4 py-3">פונה</th>
+                  <th className="px-4 py-3">מקור ורכב</th>
+                  <th className="px-4 py-3">הודעה ותגובה אחרונה</th>
+                  <th className="px-4 py-3">סטטוס</th>
+                  <th className="px-4 py-3 text-left">פעולות</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map((lead) => {
+                  const telHref = formatPhoneTelHref(lead.phone);
+                  return (
+                    <tr key={lead.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3">
+                        <p className="font-semibold text-slate-900">{lead.fullName}</p>
+                        <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                          <span>{lead.phone}</span>
+                          {telHref && (
+                            <a
+                              href={telHref}
+                              title="חייג ללקוח"
+                              className="text-emerald-600 hover:text-emerald-700"
+                            >
+                              <Phone className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 text-xs">
+                        <p className="font-medium text-slate-800">{LEAD_SOURCE_LABELS[lead.source]}</p>
+                        <p className="text-slate-500">{lead.vehicleTitle || 'פנייה כללית'}</p>
+                      </td>
+                      <td className="px-4 py-3 text-xs max-w-xs space-y-1">
+                        <p className="text-slate-600 truncate">{lead.message || '—'}</p>
+                        {lead.staffReply && (
+                          <div className="flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200/80 rounded px-2 py-0.5">
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span className="truncate">תשובת צוות: {lead.staffReply}</span>
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={lead.status}
+                          onChange={(e) => void handleStatusChange(lead, e.target.value as LeadStatus)}
+                          className="px-2.5 py-1 rounded border border-slate-200 bg-white text-xs font-medium"
+                        >
+                          {Object.entries(LEAD_STATUS_LABELS).map(([k, lbl]) => (
+                            <option key={k} value={k}>
+                              {lbl}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3 text-left">
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyLead(lead)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            <MessageSquareReply className="w-3.5 h-3.5" />
+                            {lead.staffReply ? 'עדכן תגובה' : 'השב ללקוח'}
+                          </button>
+                          {lead.customerId ? (
+                            <span className="text-xs font-semibold text-emerald-600 whitespace-nowrap">
+                              הומר ללקוח
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => void handleConvertToCustomer(lead)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-emerald-50 hover:border-emerald-200 text-xs font-medium text-slate-700 hover:text-emerald-700 cursor-pointer whitespace-nowrap"
+                            >
+                              <UserCheck className="w-3.5 h-3.5" />
+                              המר ללקוח
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {replyLead && (
+        <DirectReplyModal
+          isOpen={Boolean(replyLead)}
+          onClose={() => setReplyLead(null)}
+          itemType="lead"
+          customerName={replyLead.fullName}
+          customerPhone={replyLead.phone}
+          customerEmail={replyLead.email}
+          contextTitle={replyLead.vehicleTitle || LEAD_SOURCE_LABELS[replyLead.source]}
+          customerNotes={replyLead.message}
+          initialStatus={replyLead.status === 'new' ? 'in_progress' : replyLead.status}
+          statusOptions={leadStatusOptions}
+          initialReply={replyLead.staffReply}
+          lastRepliedAt={replyLead.repliedAt}
+          lastRepliedByName={replyLead.repliedByName}
+          onSaveReply={handleSaveReply}
+        />
+      )}
+    </div>
+  );
+}
