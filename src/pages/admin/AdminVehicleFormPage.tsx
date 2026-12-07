@@ -37,6 +37,7 @@ import {
 } from '../../services/storageService';
 import { lookupVehicleByPlate } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
+import { VehicleSocialAdModal } from '../../components/admin/VehicleSocialAdModal';
 import {
   TransmissionType,
   FuelType,
@@ -135,6 +136,7 @@ export function AdminVehicleFormPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [adModalOpen, setAdModalOpen] = useState(false);
 
   useEffect(() => {
     if (!isEdit && searchParams.get('focus') === 'plate') {
@@ -691,7 +693,7 @@ export function AdminVehicleFormPage() {
 
   return (
     <div className="space-y-6 max-w-5xl">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Link
           to="/admin/inventory"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
@@ -699,9 +701,21 @@ export function AdminVehicleFormPage() {
           <ArrowRight className="w-4 h-4" />
           חזרה לניהול מלאי
         </Link>
-        <h2 className="text-xl font-bold font-display text-slate-900">
-          {isEdit ? `עריכת רכב: ${make} ${model}` : 'הוספת רכב חדש למלאי'}
-        </h2>
+        <div className="flex items-center gap-3">
+          {isEdit && id && (
+            <button
+              type="button"
+              onClick={() => setAdModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              צור מודעת AI למרקטפלייס ואינסטגרם
+            </button>
+          )}
+          <h2 className="text-xl font-bold font-display text-slate-900">
+            {isEdit ? `עריכת רכב: ${make} ${model}` : 'הוספת רכב חדש למלאי'}
+          </h2>
+        </div>
       </div>
 
       {/* License Plate Quick Lookup Card (Separate Form above Main Vehicle Form) */}
@@ -1442,6 +1456,36 @@ export function AdminVehicleFormPage() {
             </div>
           )}
         </div>
+      )}
+
+      {isEdit && id && (
+        <VehicleSocialAdModal
+          vehicle={{
+            id,
+            make: make.trim(),
+            model: model.trim(),
+            trim: trim.trim() || undefined,
+            year: Number(year || new Date().getFullYear()),
+            price: Number(price || 0),
+            mileage: Number(mileage || 0),
+            hand: Number(hand || 1),
+            engineVolume: engineVolume.trim() || undefined,
+            horsepower: horsepower ? Number(horsepower) : undefined,
+            transmission,
+            fuelType,
+            color: color.trim() || undefined,
+            testUntil: testUntil.trim() || undefined,
+            ownershipType,
+            description: description.trim() || undefined,
+            mainImageUrl: images.find((i) => i.isPrimary)?.url || images[0]?.url,
+            status,
+            featured,
+            createdBy: '',
+          }}
+          images={images}
+          isOpen={adModalOpen}
+          onClose={() => setAdModalOpen(false)}
+        />
       )}
     </div>
   );

@@ -195,6 +195,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'userId', 'vehicleId', 'vehicleTitle', 'customerId', 'fullName', 'phone',
           'email', 'message', 'source', 'status', 'assignedTo',
+          'publicationId', 'externalRef',
           'staffReply', 'repliedAt', 'repliedBy', 'repliedByName',
           'createdAt', 'updatedAt'
         ])
@@ -203,12 +204,14 @@ service cloud.firestore {
         && isOptionalString(data, 'vehicleTitle', 140)
         && isOptionalString(data, 'customerId', 128)
         && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
-        && data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 32
+        && data.phone is string && data.phone.size() >= 4 && data.phone.size() <= 32
         && isOptionalString(data, 'email', 180)
         && isOptionalString(data, 'message', 2000)
-        && data.source in ['vehicle_inquiry', 'contact_form', 'financing', 'trade_in', 'campaign', 'manual']
+        && data.source in ['vehicle_inquiry', 'contact_form', 'financing', 'trade_in', 'campaign', 'manual', 'facebook_marketplace', 'instagram', 'facebook']
         && data.status in ['new', 'in_progress', 'meeting_scheduled', 'closed_won', 'closed_lost']
         && isOptionalString(data, 'assignedTo', 128)
+        && isOptionalString(data, 'publicationId', 128)
+        && isOptionalString(data, 'externalRef', 160)
         && isOptionalString(data, 'staffReply', 2500)
         && isOptionalString(data, 'repliedAt', 40)
         && isOptionalString(data, 'repliedBy', 128)
@@ -345,17 +348,24 @@ service cloud.firestore {
 
     function isValidPublication(data) {
       return data.keys().hasAll(['title', 'channel', 'budget', 'leadsCount', 'status', 'startDate', 'createdBy', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['vehicleId', 'vehicleTitle', 'title', 'channel', 'adCopy', 'budget', 'leadsCount', 'status', 'startDate', 'endDate', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'vehicleId', 'vehicleTitle', 'title', 'channel', 'adCopy', 'budget', 'leadsCount',
+          'status', 'startDate', 'endDate', 'externalPostId', 'externalUrl', 'aiTone',
+          'createdBy', 'createdAt', 'updatedAt'
+        ])
         && isOptionalString(data, 'vehicleId', 128)
         && isOptionalString(data, 'vehicleTitle', 140)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 140
-        && data.channel in ['website_hero', 'yad2', 'facebook', 'instagram', 'tiktok', 'google_ads']
-        && isOptionalString(data, 'adCopy', 2000)
+        && data.channel in ['website_hero', 'yad2', 'facebook_marketplace', 'facebook', 'instagram', 'tiktok', 'google_ads']
+        && isOptionalString(data, 'adCopy', 4000)
         && (data.budget is number || data.budget is int) && data.budget >= 0 && data.budget <= 10000000
         && data.leadsCount is int && data.leadsCount >= 0 && data.leadsCount <= 10000000
         && data.status in ['draft', 'active', 'paused', 'ended']
         && data.startDate is string && data.startDate.size() >= 4 && data.startDate.size() <= 20
         && isOptionalString(data, 'endDate', 20)
+        && isOptionalString(data, 'externalPostId', 160)
+        && isOptionalString(data, 'externalUrl', 500)
+        && isOptionalString(data, 'aiTone', 60)
         && isValidId(data.createdBy)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -376,6 +386,20 @@ service cloud.firestore {
         && data.hoursFriday is string && data.hoursFriday.size() >= 2 && data.hoursFriday.size() <= 80
         && isOptionalString(data, 'appointmentNote', 300)
         && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSocialIntegration(data) {
+      return data.keys().hasAll(['provider', 'connected', 'connectedBy', 'updatedAt'])
+        && data.keys().hasOnly(['provider', 'connected', 'pageId', 'pageName', 'igAccountId', 'igUsername', 'lastSyncedAt', 'connectedBy', 'updatedAt'])
+        && data.provider in ['meta']
+        && data.connected is bool
+        && isOptionalString(data, 'pageId', 120)
+        && isOptionalString(data, 'pageName', 160)
+        && isOptionalString(data, 'igAccountId', 120)
+        && isOptionalString(data, 'igUsername', 120)
+        && isOptionalString(data, 'lastSyncedAt', 40)
+        && isValidId(data.connectedBy)
         && data.updatedAt is timestamp;
     }
 
@@ -525,6 +549,7 @@ service cloud.firestore {
         && !('repliedAt' in incoming())
         && !('repliedBy' in incoming())
         && !('repliedByName' in incoming())
+        && (!('externalRef' in incoming()) || isStaffOrAdmin())
         && (!('userId' in incoming()) || (isSignedIn() && incoming().userId == request.auth.uid) || isStaffOrAdmin());
       allow update: if isStaffOrAdmin()
         && isValidId(leadId)
@@ -653,6 +678,17 @@ service cloud.firestore {
         && settingId == 'contact'
         && isValidSiteContactSettings(incoming())
         && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /social_integrations/{integrationId} {
+      allow get: if integrationId == 'meta' && isStaffOrAdmin();
+      allow list: if isStaffOrAdmin();
+      allow create, update: if isAdmin()
+        && integrationId == 'meta'
+        && isValidSocialIntegration(incoming())
+        && incoming().connectedBy == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if false;
     }

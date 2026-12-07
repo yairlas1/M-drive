@@ -21,6 +21,9 @@ export function InventoryPage() {
       .then((list) => {
         if (active) setVehicles(list);
       })
+      .catch(() => {
+        // Prevent uncaught rejection when network is temporarily unavailable
+      })
       .finally(() => {
         if (active) setLoading(false);
       });

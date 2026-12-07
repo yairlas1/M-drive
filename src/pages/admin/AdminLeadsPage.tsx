@@ -1,16 +1,33 @@
-import { useEffect, useState } from 'react';
-import { UserCheck, Search, MessageSquareReply, CheckCircle2, Phone } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  UserCheck,
+  Search,
+  MessageSquareReply,
+  CheckCircle2,
+  Phone,
+  RefreshCw,
+  PlusCircle,
+  AlertCircle,
+  X,
+} from 'lucide-react';
 import {
   fetchAllLeads,
+  fetchPublicVehicles,
   updateLead,
   createCustomer,
   createCrmActivity,
+  importSocialInquiries,
+  createManualSocialLead,
 } from '../../services/firestoreService';
+import { syncMetaInquiries } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { DirectReplyModal } from '../../components/admin/DirectReplyModal';
 import {
   Lead,
+  LeadSource,
   LeadStatus,
+  Vehicle,
   LEAD_STATUS_LABELS,
   LEAD_SOURCE_LABELS,
   formatPhoneTelHref,
@@ -19,16 +36,30 @@ import {
 export function AdminLeadsPage() {
   const { user, profile } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<LeadStatus | 'all'>('all');
+  const [sourceFilter, setSourceFilter] = useState<LeadSource | 'all'>('all');
   const [loading, setLoading] = useState(true);
   const [replyLead, setReplyLead] = useState<Lead | null>(null);
+
+  // Sync & manual social lead state
+  const [syncing, setSyncing] = useState(false);
+  const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [showSocialModal, setShowSocialModal] = useState(false);
+  const [socialSource, setSocialSource] = useState<'facebook_marketplace' | 'instagram' | 'facebook'>('facebook_marketplace');
+  const [socialName, setSocialName] = useState('');
+  const [socialPhone, setSocialPhone] = useState('');
+  const [socialVehicleId, setSocialVehicleId] = useState('');
+  const [socialMessage, setSocialMessage] = useState('');
+  const [savingSocial, setSavingSocial] = useState(false);
 
   const load = async () => {
     setLoading(true);
     try {
-      const list = await fetchAllLeads(100);
+      const [list, vehs] = await Promise.all([fetchAllLeads(150), fetchPublicVehicles(80)]);
       setLeads(list);
+      setVehicles(vehs);
     } finally {
       setLoading(false);
     }
@@ -89,8 +120,73 @@ export function AdminLeadsPage() {
     setReplyLead((prev) => (prev ? { ...prev, ...updates } : null));
   };
 
+  const handleSyncMeta = async () => {
+    setBanner(null);
+    setSyncing(true);
+    try {
+      const res = await syncMetaInquiries();
+      const imported = await importSocialInquiries(res.inquiries, vehicles);
+      await load();
+      if (imported.addedCount > 0) {
+        setBanner({
+          type: 'success',
+          text: `יובאו ${imported.addedCount} פניות חדשות ממרקטפלייס ואינסטגרם לרשימת הלידים.`,
+        });
+      } else {
+        setBanner({
+          type: 'success',
+          text: res.connected
+            ? 'הסנכרון הושלם — אין פניות חדשות שטרם יובאו.'
+            : 'נבדק תור ההודעות. לסנכרון אוטומטי מהחשבון העסקי חבר את Meta בעמוד הפרסומים.',
+        });
+      }
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'שגיאה בסנכרון פניות מרשתות חברתיות.',
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleSaveManualSocialLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBanner(null);
+    setSavingSocial(true);
+    try {
+      const veh = vehicles.find((v) => v.id === socialVehicleId);
+      await createManualSocialLead({
+        fullName: socialName,
+        phone: socialPhone,
+        message: socialMessage,
+        source: socialSource,
+        vehicleId: veh?.id,
+        vehicleTitle: veh ? `${veh.make} ${veh.model} (${veh.year})` : undefined,
+      });
+      setSocialName('');
+      setSocialPhone('');
+      setSocialVehicleId('');
+      setSocialMessage('');
+      setShowSocialModal(false);
+      await load();
+      setBanner({
+        type: 'success',
+        text: 'הפנייה מהרשת החברתית נוספה לטבלת הלידים בהצלחה.',
+      });
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'שגיאה בשמירת הפנייה.',
+      });
+    } finally {
+      setSavingSocial(false);
+    }
+  };
+
   const filtered = leads.filter((l) => {
     if (statusFilter !== 'all' && l.status !== statusFilter) return false;
+    if (sourceFilter !== 'all' && l.source !== sourceFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return `${l.fullName} ${l.phone} ${l.vehicleTitle || ''} ${l.message || ''}`.toLowerCase().includes(q);
@@ -101,32 +197,196 @@ export function AdminLeadsPage() {
     label,
   }));
 
+  const getSourceStyle = (source: LeadSource) => {
+    if (source === 'facebook_marketplace') {
+      return 'inline-block px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold';
+    }
+    if (source === 'instagram') {
+      return 'inline-block px-2 py-0.5 rounded bg-fuchsia-50 text-fuchsia-700 border border-fuchsia-200 font-semibold';
+    }
+    if (source === 'facebook') {
+      return 'inline-block px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold';
+    }
+    return 'font-medium text-slate-800';
+  };
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="relative flex-1 min-w-[220px] max-w-sm">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="חיפוש ליד לפי שם, טלפון או רכב..."
-            className="w-full pr-9 pl-3 py-2 rounded-lg bg-white border border-slate-200 text-sm"
-          />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+          <div className="relative flex-1 min-w-[220px] max-w-sm">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="חיפוש ליד לפי שם, טלפון או רכב..."
+              className="w-full pr-9 pl-3 py-2 rounded-lg bg-white border border-slate-200 text-sm"
+            />
+          </div>
+          <select
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as LeadSource | 'all')}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium"
+          >
+            <option value="all">כל הערוצים</option>
+            {Object.entries(LEAD_SOURCE_LABELS).map(([k, lbl]) => (
+              <option key={k} value={k}>
+                {lbl}
+              </option>
+            ))}
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as LeadStatus | 'all')}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium"
+          >
+            <option value="all">כל הסטטוסים</option>
+            {Object.entries(LEAD_STATUS_LABELS).map(([k, lbl]) => (
+              <option key={k} value={k}>
+                {lbl}
+              </option>
+            ))}
+          </select>
         </div>
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as LeadStatus | 'all')}
-          className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-medium"
-        >
-          <option value="all">כל הסטטוסים</option>
-          {Object.entries(LEAD_STATUS_LABELS).map(([k, lbl]) => (
-            <option key={k} value={k}>
-              {lbl}
-            </option>
-          ))}
-        </select>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void handleSyncMeta()}
+            disabled={syncing}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-emerald-600 ${syncing ? 'animate-spin' : ''}`} />
+            {syncing ? 'מסנכרן...' : 'סנכרן ממרקטפלייס ואינסטגרם'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSocialModal((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            <PlusCircle className="w-3.5 h-3.5 text-emerald-400" />
+            תעד פנייה ממרקט / אינסטגרם
+          </button>
+        </div>
       </div>
+
+      {banner && (
+        <div
+          className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${
+            banner.type === 'success'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {banner.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertCircle className="w-4 h-4 shrink-0" />
+            )}
+            <span>{banner.text}</span>
+          </div>
+          <Link to="/admin/publications" className="text-xs font-bold underline shrink-0">
+            הגדרות Meta ואינסטגרם
+          </Link>
+        </div>
+      )}
+
+      {showSocialModal && (
+        <form
+          onSubmit={(e) => void handleSaveManualSocialLead(e)}
+          className="bg-white rounded-xl border border-slate-200 p-5 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-bold font-display text-slate-900">
+              תיעוד מהיר של פנייה ממרקטפלייס / אינסטגרם
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowSocialModal(false)}
+              className="text-slate-400 hover:text-slate-700 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 block">ערוץ הפנייה</label>
+              <select
+                value={socialSource}
+                onChange={(e) =>
+                  setSocialSource(e.target.value as 'facebook_marketplace' | 'instagram' | 'facebook')
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+              >
+                <option value="facebook_marketplace">פייסבוק מרקטפלייס</option>
+                <option value="instagram">אינסטגרם</option>
+                <option value="facebook">עמוד פייסבוק</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 block">שם הפונה *</label>
+              <input
+                type="text"
+                required
+                value={socialName}
+                onChange={(e) => setSocialName(e.target.value)}
+                placeholder="שם מהפרופיל / הלקוח"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 block">טלפון (אם נמסר)</label>
+              <input
+                type="tel"
+                value={socialPhone}
+                onChange={(e) => setSocialPhone(e.target.value)}
+                placeholder="050-0000000 או השאר ריק"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-semibold text-slate-700 block">רכב מבוקש</label>
+              <select
+                value={socialVehicleId}
+                onChange={(e) => setSocialVehicleId(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
+              >
+                <option value="">פנייה כללית</option>
+                {vehicles.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.make} {v.model} ({v.year})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <textarea
+            rows={2}
+            value={socialMessage}
+            onChange={(e) => setSocialMessage(e.target.value)}
+            placeholder="תוכן ההודעה מהלקוח במרקטפלייס או באינסטגרם..."
+            className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs resize-none"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSocialModal(false)}
+              className="px-4 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold cursor-pointer"
+            >
+              ביטול
+            </button>
+            <button
+              type="submit"
+              disabled={savingSocial}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold cursor-pointer"
+            >
+              {savingSocial ? 'שומר...' : 'הוסף פנייה ללידים'}
+            </button>
+          </div>
+        </form>
+      )}
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
         {loading ? (
@@ -147,7 +407,9 @@ export function AdminLeadsPage() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filtered.map((lead) => {
-                  const telHref = formatPhoneTelHref(lead.phone);
+                  const telHref = /^[\d+\-\s]{7,}$/.test(lead.phone)
+                    ? formatPhoneTelHref(lead.phone)
+                    : '';
                   return (
                     <tr key={lead.id} className="hover:bg-slate-50/70">
                       <td className="px-4 py-3">
@@ -165,8 +427,10 @@ export function AdminLeadsPage() {
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-xs">
-                        <p className="font-medium text-slate-800">{LEAD_SOURCE_LABELS[lead.source]}</p>
+                      <td className="px-4 py-3 text-xs space-y-1">
+                        <span className={getSourceStyle(lead.source)}>
+                          {LEAD_SOURCE_LABELS[lead.source]}
+                        </span>
                         <p className="text-slate-500">{lead.vehicleTitle || 'פנייה כללית'}</p>
                       </td>
                       <td className="px-4 py-3 text-xs max-w-xs space-y-1">

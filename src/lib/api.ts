@@ -80,6 +80,76 @@ export async function apiPost<T>(endpoint: string, payload: unknown): Promise<T>
   throw new Error(message);
 }
 
+export interface GeneratedVehicleAdResult {
+  marketplaceTitle: string;
+  marketplaceDescription: string;
+  instagramCaption: string;
+  facebookPostText: string;
+}
+
+export interface MetaStatusResponse {
+  configured: boolean;
+  connected: boolean;
+  pageId: string;
+  pageName: string;
+  igAccountId: string;
+  igUsername: string;
+  connectedAt: string;
+  oauthRedirectUri: string;
+  webhookUrl: string;
+  pendingWebhookCount: number;
+}
+
+export interface MetaPublishResponse {
+  published: boolean;
+  postId: string;
+  permalink: string;
+}
+
+export interface PendingMetaInquiryItem {
+  externalRef: string;
+  source: 'facebook_marketplace' | 'instagram' | 'facebook';
+  fullName: string;
+  phone: string;
+  message: string;
+  senderId?: string;
+  receivedAt: string;
+}
+
+export interface MetaSyncInquiriesResponse {
+  connected: boolean;
+  inquiries: PendingMetaInquiryItem[];
+}
+
+async function apiStrictRequest<T>(
+  method: 'GET' | 'POST',
+  endpoint: string,
+  payload?: unknown
+): Promise<T> {
+  const headers = await getAuthHeaders();
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method,
+      headers,
+      body: method === 'POST' ? JSON.stringify(payload ?? {}) : undefined,
+    });
+  } catch {
+    throw new Error('לא ניתן להתחבר לשרת. בדוק את החיבור ונסה שוב.');
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('פעולה זו זמינה רק כאשר שרת האפליקציה פעיל (לא באירוח סטטי).');
+  }
+
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) {
+    throw new Error(data?.error || 'אירעה שגיאה בעיבוד הבקשה מול השרת.');
+  }
+  return data;
+}
+
 export async function lookupVehicleByPlate(plate: string): Promise<VehiclePlateLookupResponse> {
   return apiPost<VehiclePlateLookupResponse>('/api/vehicles/lookup-plate', { plate });
 }
@@ -104,3 +174,53 @@ export async function downloadReportCsv(filename: string, headers: string[], row
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
 }
+
+export async function generateVehicleAdWithAi(payload: {
+  make: string;
+  model: string;
+  trim?: string;
+  year: number;
+  price: number;
+  mileage: number;
+  hand: number;
+  engineVolume?: string;
+  horsepower?: number;
+  transmission?: string;
+  fuelType?: string;
+  color?: string;
+  ownershipType?: string;
+  testUntil?: string;
+  description?: string;
+  tone?: string;
+  showroomName?: string;
+  phone?: string;
+  vehicleUrl?: string;
+}): Promise<GeneratedVehicleAdResult> {
+  return apiStrictRequest<GeneratedVehicleAdResult>('POST', '/api/ai/generate-vehicle-ad', payload);
+}
+
+export async function getMetaStatus(): Promise<MetaStatusResponse> {
+  return apiStrictRequest<MetaStatusResponse>('GET', '/api/meta/status');
+}
+
+export async function getMetaOAuthUrl(): Promise<{ url: string }> {
+  return apiStrictRequest<{ url: string }>('GET', '/api/meta/oauth/url');
+}
+
+export async function disconnectMeta(): Promise<{ disconnected: boolean }> {
+  return apiStrictRequest<{ disconnected: boolean }>('POST', '/api/meta/disconnect', {});
+}
+
+export async function publishMetaPost(payload: {
+  target: 'instagram' | 'facebook';
+  caption: string;
+  imageUrl?: string;
+  link?: string;
+}): Promise<MetaPublishResponse> {
+  return apiStrictRequest<MetaPublishResponse>('POST', '/api/meta/publish', payload);
+}
+
+export async function syncMetaInquiries(): Promise<MetaSyncInquiriesResponse> {
+  return apiStrictRequest<MetaSyncInquiriesResponse>('POST', '/api/meta/sync-inquiries', {});
+}
+

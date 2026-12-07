@@ -6,14 +6,30 @@ export type FuelType = 'בנזין' | 'דיזל' | 'היברידי' | 'פלאג-
 export type OwnershipType = 'פרטית' | 'ליסינג' | 'השכרה' | 'חברה';
 
 export type ExpenseCategory = 'mechanical' | 'bodywork' | 'licensing' | 'detailing' | 'marketing' | 'other';
-export type LeadSource = 'vehicle_inquiry' | 'contact_form' | 'financing' | 'trade_in' | 'campaign' | 'manual';
+export type LeadSource =
+  | 'vehicle_inquiry'
+  | 'contact_form'
+  | 'financing'
+  | 'trade_in'
+  | 'campaign'
+  | 'manual'
+  | 'facebook_marketplace'
+  | 'instagram'
+  | 'facebook';
 export type LeadStatus = 'new' | 'in_progress' | 'meeting_scheduled' | 'closed_won' | 'closed_lost';
 export type CrmActivityType = 'call' | 'whatsapp' | 'meeting' | 'test_drive' | 'note';
 export type FinancingStatus = 'new' | 'reviewing' | 'approved' | 'declined';
 export type TradeInStatus = 'new' | 'inspecting' | 'offer_sent' | 'accepted' | 'declined';
 export type PaymentMethod = 'cash' | 'financing' | 'trade_in' | 'mixed';
 export type DealStatus = 'proposal' | 'deposit_paid' | 'completed' | 'cancelled';
-export type PublicationChannel = 'website_hero' | 'yad2' | 'facebook' | 'instagram' | 'tiktok' | 'google_ads';
+export type PublicationChannel =
+  | 'website_hero'
+  | 'yad2'
+  | 'facebook_marketplace'
+  | 'facebook'
+  | 'instagram'
+  | 'tiktok'
+  | 'google_ads';
 export type PublicationStatus = 'draft' | 'active' | 'paused' | 'ended';
 
 export interface UserProfile {
@@ -122,6 +138,8 @@ export interface Lead {
   source: LeadSource;
   status: LeadStatus;
   assignedTo?: string;
+  publicationId?: string;
+  externalRef?: string;
   staffReply?: string;
   repliedAt?: string;
   repliedBy?: string;
@@ -244,8 +262,23 @@ export interface Publication {
   status: PublicationStatus;
   startDate: string;
   endDate?: string;
+  externalPostId?: string;
+  externalUrl?: string;
+  aiTone?: string;
   createdBy: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface SocialIntegrationSettings {
+  provider: 'meta';
+  connected: boolean;
+  pageId?: string;
+  pageName?: string;
+  igAccountId?: string;
+  igUsername?: string;
+  lastSyncedAt?: string;
+  connectedBy?: string;
   updatedAt?: unknown;
 }
 
@@ -270,6 +303,9 @@ export const LEAD_SOURCE_LABELS: Record<LeadSource, string> = {
   trade_in: 'טרייד-אין',
   campaign: 'קמפיין שיווקי',
   manual: 'הזנה ידנית',
+  facebook_marketplace: 'פייסבוק מרקטפלייס',
+  instagram: 'אינסטגרם',
+  facebook: 'פייסבוק',
 };
 
 export const FINANCING_STATUS_LABELS: Record<FinancingStatus, string> = {
@@ -313,6 +349,7 @@ export const EXPENSE_CATEGORY_LABELS: Record<ExpenseCategory, string> = {
 export const PUBLICATION_CHANNEL_LABELS: Record<PublicationChannel, string> = {
   website_hero: 'באנר ראשי באתר',
   yad2: 'יד2',
+  facebook_marketplace: 'פייסבוק מרקטפלייס',
   facebook: 'פייסבוק',
   instagram: 'אינסטגרם',
   tiktok: 'טיקטוק',

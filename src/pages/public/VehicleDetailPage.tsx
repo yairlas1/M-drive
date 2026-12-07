@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, useSearchParams, Link } from 'react-router-dom';
 import { ArrowRight, CarFront, Landmark, ArrowLeftRight, Phone, MessageCircle } from 'lucide-react';
 import { fetchVehicleById, fetchVehicleImages } from '../../services/firestoreService';
 import { InquiryForm } from '../../components/InquiryForm';
@@ -7,6 +7,7 @@ import { useSiteSettings } from '../../contexts/SiteSettingsContext';
 import {
   Vehicle,
   VehicleImage,
+  LeadSource,
   VEHICLE_STATUS_LABELS,
   formatCurrencyILS,
   formatNumber,
@@ -14,17 +15,35 @@ import {
   formatPhoneTelHref,
 } from '../../types/mdrive';
 
+const ALLOWED_ATTRIBUTION_SOURCES: ReadonlySet<string> = new Set([
+  'facebook_marketplace',
+  'instagram',
+  'facebook',
+  'campaign',
+]);
+
 export function VehicleDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const { contactSettings } = useSiteSettings();
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
   const [images, setImages] = useState<VehicleImage[]>([]);
   const [activeImageUrl, setActiveImageUrl] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  const rawSource = searchParams.get('src') || '';
+  const attributedSource: LeadSource = ALLOWED_ATTRIBUTION_SOURCES.has(rawSource)
+    ? (rawSource as LeadSource)
+    : 'vehicle_inquiry';
+  const attributedPublicationId = searchParams.get('pub') || undefined;
 
   useEffect(() => {
     if (!id) return;
     let active = true;
+    setLoading(true);
+    setLoadError(null);
     Promise.all([fetchVehicleById(id), fetchVehicleImages(id)])
       .then(([veh, imgs]) => {
         if (!active) return;
@@ -33,13 +52,17 @@ export function VehicleDetailPage() {
         const primary = imgs.find((i) => i.isPrimary)?.url || imgs[0]?.url || veh?.mainImageUrl || '';
         setActiveImageUrl(primary);
       })
+      .catch(() => {
+        if (!active) return;
+        setLoadError('לא הצלחנו להתחבר למסד הנתונים כרגע. בדוק את חיבור האינטרנט ונסה שוב.');
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [id]);
+  }, [id, retryTick]);
 
   if (loading) {
     return (
@@ -48,6 +71,32 @@ export function VehicleDetailPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-7 h-96 bg-zinc-900 rounded-xl animate-pulse" />
           <div className="lg:col-span-5 h-96 bg-zinc-900 rounded-xl animate-pulse" />
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <div className="max-w-3xl mx-auto px-4 py-20 text-center space-y-4">
+        <CarFront className="w-12 h-12 text-amber-500 mx-auto" />
+        <h1 className="text-2xl font-bold font-display text-white">שגיאה בטעינת פרטי הרכב</h1>
+        <p className="text-sm text-zinc-400">{loadError}</p>
+        <div className="flex items-center justify-center gap-3">
+          <button
+            type="button"
+            onClick={() => setRetryTick((n) => n + 1)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold cursor-pointer"
+          >
+            נסה שוב
+          </button>
+          <Link
+            to="/inventory"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-zinc-700 hover:border-zinc-500 text-zinc-200 text-sm font-semibold"
+          >
+            <ArrowRight className="w-4 h-4" />
+            חזרה למלאי הרכבים
+          </Link>
         </div>
       </div>
     );
@@ -226,7 +275,8 @@ export function VehicleDetailPage() {
               <InquiryForm
                 vehicleId={vehicle.id}
                 vehicleTitle={vehicleFullTitle}
-                source="vehicle_inquiry"
+                source={attributedSource}
+                publicationId={attributedPublicationId}
                 title="מעוניינים ברכב הזה?"
                 subtitle="השאירו פרטים לתיאום נסיעת מבחן ובדיקה באולם התצוגה"
               />

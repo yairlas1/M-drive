@@ -7,6 +7,7 @@ interface InquiryFormProps {
   vehicleId?: string;
   vehicleTitle?: string;
   source?: LeadSource;
+  publicationId?: string;
   title?: string;
   subtitle?: string;
 }
@@ -15,6 +16,7 @@ export function InquiryForm({
   vehicleId,
   vehicleTitle,
   source = 'vehicle_inquiry',
+  publicationId,
   title = 'השאירו פרטים ונחזור אליכם',
   subtitle = 'צוות היועצים של M DRIVE ייצור עמכם קשר בהקדם.',
 }: InquiryFormProps) {
@@ -38,6 +40,7 @@ export function InquiryForm({
         message: message.trim() || undefined,
         vehicleId,
         vehicleTitle,
+        publicationId,
         source,
       });
       setSubmittedId(id);

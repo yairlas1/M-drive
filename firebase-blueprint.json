@@ -138,12 +138,14 @@
         "vehicleTitle": { "type": "string", "maxLength": 140 },
         "customerId": { "type": "string", "maxLength": 128 },
         "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
-        "phone": { "type": "string", "minLength": 7, "maxLength": 32 },
+        "phone": { "type": "string", "minLength": 4, "maxLength": 32 },
         "email": { "type": "string", "maxLength": 180 },
         "message": { "type": "string", "maxLength": 2000 },
-        "source": { "type": "string", "enum": ["vehicle_inquiry", "contact_form", "financing", "trade_in", "campaign", "manual"] },
+        "source": { "type": "string", "enum": ["vehicle_inquiry", "contact_form", "financing", "trade_in", "campaign", "manual", "facebook_marketplace", "instagram", "facebook"] },
         "status": { "type": "string", "enum": ["new", "in_progress", "meeting_scheduled", "closed_won", "closed_lost"] },
         "assignedTo": { "type": "string", "maxLength": 128 },
+        "publicationId": { "type": "string", "maxLength": 128 },
+        "externalRef": { "type": "string", "maxLength": 160 },
         "staffReply": { "type": "string", "maxLength": 2500 },
         "repliedAt": { "type": "string", "maxLength": 40 },
         "repliedBy": { "type": "string", "maxLength": 128 },
@@ -283,13 +285,16 @@
         "vehicleId": { "type": "string", "maxLength": 128 },
         "vehicleTitle": { "type": "string", "maxLength": 140 },
         "title": { "type": "string", "minLength": 2, "maxLength": 140 },
-        "channel": { "type": "string", "enum": ["website_hero", "yad2", "facebook", "instagram", "tiktok", "google_ads"] },
-        "adCopy": { "type": "string", "maxLength": 2000 },
+        "channel": { "type": "string", "enum": ["website_hero", "yad2", "facebook_marketplace", "facebook", "instagram", "tiktok", "google_ads"] },
+        "adCopy": { "type": "string", "maxLength": 4000 },
         "budget": { "type": "number" },
         "leadsCount": { "type": "integer" },
         "status": { "type": "string", "enum": ["draft", "active", "paused", "ended"] },
         "startDate": { "type": "string", "maxLength": 20 },
         "endDate": { "type": "string", "maxLength": 20 },
+        "externalPostId": { "type": "string", "maxLength": 160 },
+        "externalUrl": { "type": "string", "maxLength": 500 },
+        "aiTone": { "type": "string", "maxLength": 60 },
         "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -313,6 +318,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["showroomName", "address", "phone", "email", "hoursWeekdays", "hoursFriday", "updatedBy", "updatedAt"]
+    },
+    "SocialIntegration": {
+      "title": "SocialIntegration",
+      "description": "Non-secret Meta Facebook Page and Instagram Business connection metadata managed by dealership admins.",
+      "type": "object",
+      "properties": {
+        "provider": { "type": "string", "enum": ["meta"] },
+        "connected": { "type": "boolean" },
+        "pageId": { "type": "string", "maxLength": 120 },
+        "pageName": { "type": "string", "maxLength": 160 },
+        "igAccountId": { "type": "string", "maxLength": 120 },
+        "igUsername": { "type": "string", "maxLength": 120 },
+        "lastSyncedAt": { "type": "string", "maxLength": 40 },
+        "connectedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["provider", "connected", "connectedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -375,6 +397,10 @@
     "/site_settings/{settingId}": {
       "schema": { "$ref": "#/entities/SiteContactSettings" },
       "description": "Dealership contact details and public site settings."
+    },
+    "/social_integrations/{integrationId}": {
+      "schema": { "$ref": "#/entities/SocialIntegration" },
+      "description": "Connected Facebook Page / Marketplace & Instagram Business metadata."
     }
   }
 }

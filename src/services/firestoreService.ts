@@ -11,9 +11,10 @@ import {
   orderBy,
   limit,
   serverTimestamp,
+  enableNetwork,
 } from 'firebase/firestore';
 import { db, auth, OperationType, handleFirestoreError } from '../lib/firebase';
-import { apiPost } from '../lib/api';
+import { apiPost, type PendingMetaInquiryItem } from '../lib/api';
 import { downscaleDataUrlForThumbnail } from './storageService';
 import { DEFAULT_CONTACT_SETTINGS } from '../types/mdrive';
 import type {
@@ -31,6 +32,7 @@ import type {
   Publication,
   UserProfile,
   SiteContactSettings,
+  SocialIntegrationSettings,
 } from '../types/mdrive';
 
 function cleanPayload(obj: Record<string, unknown>): Record<string, unknown> {
@@ -48,14 +50,44 @@ function generateId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`;
 }
 
+function isTransientOfflineError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('could not reach') ||
+    msg.includes('network')
+  );
+}
+
+async function withOfflineRetry<T>(operation: () => Promise<T>, maxRetries = 2): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (!isTransientOfflineError(err) || attempt === maxRetries) {
+        throw err;
+      }
+      await enableNetwork(db).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 650 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 // ---------------------------------------------------------
 // Vehicles (Public) & Private Financials
 // ---------------------------------------------------------
 export async function fetchPublicVehicles(maxItems = 60): Promise<Vehicle[]> {
   try {
-    const q = query(collection(db, 'vehicles'), orderBy('createdAt', 'desc'), limit(maxItems));
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Vehicle, 'id'>) }));
+    return await withOfflineRetry(async () => {
+      const q = query(collection(db, 'vehicles'), orderBy('createdAt', 'desc'), limit(maxItems));
+      const snap = await getDocs(q);
+      return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Vehicle, 'id'>) }));
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'vehicles');
   }
@@ -63,9 +95,11 @@ export async function fetchPublicVehicles(maxItems = 60): Promise<Vehicle[]> {
 
 export async function fetchVehicleById(vehicleId: string): Promise<Vehicle | null> {
   try {
-    const snap = await getDoc(doc(db, 'vehicles', vehicleId));
-    if (!snap.exists()) return null;
-    return { id: snap.id, ...(snap.data() as Omit<Vehicle, 'id'>) };
+    return await withOfflineRetry(async () => {
+      const snap = await getDoc(doc(db, 'vehicles', vehicleId));
+      if (!snap.exists()) return null;
+      return { id: snap.id, ...(snap.data() as Omit<Vehicle, 'id'>) };
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, `vehicles/${vehicleId}`);
   }
@@ -73,14 +107,16 @@ export async function fetchVehicleById(vehicleId: string): Promise<Vehicle | nul
 
 export async function fetchVehicleImages(vehicleId: string): Promise<VehicleImage[]> {
   try {
-    const q = query(
-      collection(db, 'vehicle_images'),
-      where('vehicleId', '==', vehicleId),
-      limit(40)
-    );
-    const snap = await getDocs(q);
-    const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VehicleImage, 'id'>) }));
-    return list.sort((a, b) => a.order - b.order);
+    return await withOfflineRetry(async () => {
+      const q = query(
+        collection(db, 'vehicle_images'),
+        where('vehicleId', '==', vehicleId),
+        limit(40)
+      );
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<VehicleImage, 'id'>) }));
+      return list.sort((a, b) => a.order - b.order);
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'vehicle_images');
   }
@@ -302,6 +338,7 @@ export async function submitLead(input: {
   message?: string;
   vehicleId?: string;
   vehicleTitle?: string;
+  publicationId?: string;
   source: Lead['source'];
 }): Promise<string> {
   const validated = await apiPost<{
@@ -314,6 +351,7 @@ export async function submitLead(input: {
     userId: auth.currentUser?.uid,
     vehicleId: input.vehicleId,
     vehicleTitle: input.vehicleTitle,
+    publicationId: input.publicationId,
     fullName: validated.sanitized.fullName,
     phone: validated.sanitized.phone,
     email: validated.sanitized.email,
@@ -902,3 +940,136 @@ export async function updateUserPermissions(
     handleFirestoreError(error, OperationType.UPDATE, `users/${targetUser.uid}`);
   }
 }
+
+// ---------------------------------------------------------
+// Social Integrations (Meta / Facebook Marketplace & Instagram) & Lead Sync
+// ---------------------------------------------------------
+export async function fetchSocialIntegration(): Promise<SocialIntegrationSettings | null> {
+  try {
+    const snap = await getDoc(doc(db, 'social_integrations', 'meta'));
+    if (!snap.exists()) return null;
+    return snap.data() as SocialIntegrationSettings;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSocialIntegration(
+  input: Omit<SocialIntegrationSettings, 'connectedBy' | 'updatedAt'>
+): Promise<void> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('נדרשת התחברות מנהל.');
+  const payload = cleanPayload({
+    provider: 'meta',
+    connected: Boolean(input.connected),
+    pageId: input.pageId?.trim() || undefined,
+    pageName: input.pageName?.trim() || undefined,
+    igAccountId: input.igAccountId?.trim() || undefined,
+    igUsername: input.igUsername?.trim() || undefined,
+    lastSyncedAt: input.lastSyncedAt || undefined,
+    connectedBy: uid,
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'social_integrations', 'meta'), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'social_integrations/meta');
+  }
+}
+
+function matchVehicleFromMessage(message: string, vehicles: Vehicle[]): Vehicle | undefined {
+  const lower = message.toLowerCase();
+  if (!lower) return undefined;
+  return vehicles.find((v) => {
+    const make = v.make.toLowerCase();
+    const model = v.model.toLowerCase();
+    return make.length >= 2 && model.length >= 2 && lower.includes(make) && lower.includes(model);
+  });
+}
+
+export async function importSocialInquiries(
+  inquiries: PendingMetaInquiryItem[],
+  vehicles: Vehicle[]
+): Promise<{ addedCount: number; skippedCount: number }> {
+  if (!inquiries || inquiries.length === 0) {
+    return { addedCount: 0, skippedCount: 0 };
+  }
+  const existingLeads = await fetchAllLeads(200);
+  const existingRefs = new Set(existingLeads.map((l) => l.externalRef).filter(Boolean));
+
+  let addedCount = 0;
+  let skippedCount = 0;
+
+  for (const item of inquiries) {
+    if (!item.externalRef || existingRefs.has(item.externalRef)) {
+      skippedCount++;
+      continue;
+    }
+    const matchedVeh = matchVehicleFromMessage(item.message || '', vehicles);
+    const leadId = generateId('lead');
+    const cleanName = (item.fullName || 'פונה מרשת חברתית').trim().slice(0, 120);
+    const cleanPhone = (item.phone || 'בהודעה').trim().slice(0, 32);
+
+    const payload = cleanPayload({
+      vehicleId: matchedVeh?.id,
+      vehicleTitle: matchedVeh ? `${matchedVeh.make} ${matchedVeh.model} (${matchedVeh.year})` : undefined,
+      fullName: cleanName.length >= 2 ? cleanName : `${cleanName} (רשת)`,
+      phone: cleanPhone.length >= 4 ? cleanPhone : 'בהודעה',
+      message: (item.message || '').trim().slice(0, 2000),
+      source: item.source,
+      status: 'new',
+      externalRef: item.externalRef.slice(0, 160),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      await setDoc(doc(db, 'leads', leadId), payload);
+      existingRefs.add(item.externalRef);
+      addedCount++;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `leads/${leadId}`);
+    }
+  }
+
+  return { addedCount, skippedCount };
+}
+
+export async function createManualSocialLead(input: {
+  fullName: string;
+  phone: string;
+  message?: string;
+  source: 'facebook_marketplace' | 'instagram' | 'facebook';
+  vehicleId?: string;
+  vehicleTitle?: string;
+  publicationId?: string;
+}): Promise<string> {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('נדרשת התחברות לצוות.');
+  const leadId = generateId('lead');
+  const cleanName = input.fullName.trim().slice(0, 120);
+  if (cleanName.length < 2) {
+    throw new Error('נא להזין שם פונה (לפחות 2 תווים).');
+  }
+  const cleanPhone = (input.phone.trim() || 'בהודעה').slice(0, 32);
+  const payload = cleanPayload({
+    vehicleId: input.vehicleId,
+    vehicleTitle: input.vehicleTitle,
+    publicationId: input.publicationId,
+    fullName: cleanName,
+    phone: cleanPhone.length >= 4 ? cleanPhone : 'בהודעה',
+    message: input.message?.trim().slice(0, 2000) || undefined,
+    source: input.source,
+    status: 'new',
+    externalRef: `manual_social_${Date.now()}`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  try {
+    await setDoc(doc(db, 'leads', leadId), payload);
+    return leadId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `leads/${leadId}`);
+  }
+}
+

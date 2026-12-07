@@ -20,6 +20,9 @@ export function HomePage() {
         const featured = available.filter((v) => v.featured);
         setVehicles((featured.length ? featured : available).slice(0, 6));
       })
+      .catch(() => {
+        // Fallback to empty state without uncaught promise rejection
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
