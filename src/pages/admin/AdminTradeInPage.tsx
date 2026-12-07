@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { MessageSquareReply, CheckCircle2, Search, Phone } from 'lucide-react';
+import { MessageSquareReply, CheckCircle2, Search, Phone, Trash2 } from 'lucide-react';
 import {
   fetchAllTradeInRequests,
   updateTradeInRequest,
   createCrmActivity,
+  deleteTradeInRequest,
+  deleteTradeInRequestsBatch,
 } from '../../services/firestoreService';
 import { useAuth } from '../../contexts/AuthContext';
 import { DirectReplyModal } from '../../components/admin/DirectReplyModal';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import {
   TradeInRequest,
   TradeInStatus,
@@ -16,11 +19,18 @@ import {
 } from '../../types/mdrive';
 
 export function AdminTradeInPage() {
-  const { user, profile } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const [requests, setRequests] = useState<TradeInRequest[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [replyItem, setReplyItem] = useState<TradeInRequest | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; item: TradeInRequest }
+    | { mode: 'handled'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAllTradeInRequests(100)
@@ -75,6 +85,31 @@ export function AdminTradeInPage() {
       .includes(q);
   });
 
+  const handledOffers = requests.filter(
+    (r) => r.status === 'accepted' || r.status === 'declined'
+  );
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deleteTradeInRequest(deleteTarget.item.id);
+        setRequests((prev) => prev.filter((r) => r.id !== deleteTarget.item.id));
+      } else {
+        await deleteTradeInRequestsBatch(deleteTarget.ids);
+        const removed = new Set(deleteTarget.ids);
+        setRequests((prev) => prev.filter((r) => !removed.has(r.id)));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת ההצעה.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const statusOptions = Object.entries(TRADE_IN_STATUS_LABELS).map(([value, label]) => ({
     value,
     label,
@@ -82,15 +117,31 @@ export function AdminTradeInPage() {
 
   return (
     <div className="space-y-5">
-      <div className="relative max-w-sm">
-        <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="חיפוש לפי שם, טלפון, דגם או לוחית רישוי..."
-          className="w-full pr-9 pl-3 py-2 rounded-lg bg-white border border-slate-200 text-sm"
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative flex-1 min-w-[240px] max-w-sm">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="חיפוש לפי שם, טלפון, דגם או לוחית רישוי..."
+            className="w-full pr-9 pl-3 py-2 rounded-lg bg-white border border-slate-200 text-sm"
+          />
+        </div>
+
+        {isAdmin && handledOffers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteError(null);
+              setDeleteTarget({ mode: 'handled', ids: handledOffers.map((r) => r.id) });
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            מחק הצעות שטופלו ({handledOffers.length})
+          </button>
+        )}
       </div>
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -185,14 +236,29 @@ export function AdminTradeInPage() {
                         </select>
                       </td>
                       <td className="px-4 py-3 text-left">
-                        <button
-                          type="button"
-                          onClick={() => setReplyItem(item)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                        >
-                          <MessageSquareReply className="w-3.5 h-3.5" />
-                          {item.staffReply ? 'עדכן הצעה ותגובה' : 'השב והצע מחיר'}
-                        </button>
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setReplyItem(item)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                          >
+                            <MessageSquareReply className="w-3.5 h-3.5" />
+                            {item.staffReply ? 'עדכן הצעה ותגובה' : 'השב והצע מחיר'}
+                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget({ mode: 'single', item });
+                              }}
+                              title="מחק הצעה"
+                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -224,6 +290,26 @@ export function AdminTradeInPage() {
           onSaveReply={handleSaveReply}
         />
       )}
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'handled'
+            ? `מחיקת ${deleteTarget.ids.length} הצעות שטופלו`
+            : 'מחיקת הצעת טרייד-אין'
+        }
+        description={
+          deleteTarget?.mode === 'handled'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} הצעות טרייד-אין בסטטוס "אושרה עסקה" או "נדחה".`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את ההצעה של ${deleteTarget.item.fullName} (${deleteTarget.item.currentMake} ${deleteTarget.item.currentModel})?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }

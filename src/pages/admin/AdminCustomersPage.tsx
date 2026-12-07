@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Search, UserPlus } from 'lucide-react';
-import { fetchAllCustomers, createCustomer, updateCustomer } from '../../services/firestoreService';
+import { Plus, Search, UserPlus, Trash2 } from 'lucide-react';
+import { fetchAllCustomers, createCustomer, updateCustomer, deleteCustomer } from '../../services/firestoreService';
+import { useAuth } from '../../contexts/AuthContext';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import type { Customer } from '../../types/mdrive';
 
 export function AdminCustomersPage() {
+  const { isAdmin } = useAuth();
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -15,6 +18,10 @@ export function AdminCustomersPage() {
   const [city, setCity] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<Customer | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -57,6 +64,21 @@ export function AdminCustomersPage() {
   const handleSaveNotes = async (cust: Customer, newNotes: string) => {
     await updateCustomer(cust, { notes: newNotes });
     setCustomers((prev) => prev.map((c) => (c.id === cust.id ? { ...c, notes: newNotes } : c)));
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteCustomer(deleteTarget.id);
+      setCustomers((prev) => prev.filter((c) => c.id !== deleteTarget.id));
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת הלקוח.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const filtered = customers.filter((c) => {
@@ -166,6 +188,7 @@ export function AdminCustomersPage() {
                   <th className="px-4 py-3">אימייל</th>
                   <th className="px-4 py-3">עיר</th>
                   <th className="px-4 py-3">הערות תיק</th>
+                  {isAdmin && <th className="px-4 py-3 text-left">מחיקה</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -188,6 +211,21 @@ export function AdminCustomersPage() {
                         className="w-full px-2.5 py-1 rounded border border-transparent hover:border-slate-200 focus:border-emerald-500 focus:outline-none text-xs text-slate-700 bg-transparent"
                       />
                     </td>
+                    {isAdmin && (
+                      <td className="px-4 py-3 text-left">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(c);
+                          }}
+                          title="מחק לקוח"
+                          className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -195,6 +233,20 @@ export function AdminCustomersPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title="מחיקת כרטיס לקוח"
+        description={
+          deleteTarget
+            ? `האם למחוק לצמיתות את כרטיס הלקוח של ${deleteTarget.fullName} (${deleteTarget.phone})?`
+            : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }

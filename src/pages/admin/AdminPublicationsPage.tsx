@@ -16,6 +16,7 @@ import {
   Store,
   Chrome,
   Download,
+  Trash2,
 } from 'lucide-react';
 import {
   fetchAllPublications,
@@ -26,6 +27,8 @@ import {
   importSocialInquiries,
   createPublication,
   updatePublication,
+  deletePublication,
+  deletePublicationsBatch,
 } from '../../services/firestoreService';
 import {
   getMetaStatus,
@@ -37,6 +40,7 @@ import {
 import { downloadMarketplaceExtensionZip } from '../../lib/marketplaceExtensionZip';
 import { useAuth } from '../../contexts/AuthContext';
 import { VehicleSocialAdModal } from '../../components/admin/VehicleSocialAdModal';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import {
   Publication,
   PublicationChannel,
@@ -80,6 +84,14 @@ export function AdminPublicationsPage() {
   const [status, setStatus] = useState<PublicationStatus>('active');
   const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; pub: Publication }
+    | { mode: 'ended'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const loadMeta = async () => {
     const [statusRes, savedRes] = await Promise.all([
@@ -303,6 +315,29 @@ export function AdminPublicationsPage() {
   const handleUpdate = async (pub: Publication, updates: Partial<Publication>) => {
     await updatePublication(pub, updates);
     setPublications((prev) => prev.map((p) => (p.id === pub.id ? { ...p, ...updates } : p)));
+  };
+
+  const endedPublications = publications.filter((p) => p.status === 'ended');
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deletePublication(deleteTarget.pub.id);
+        setPublications((prev) => prev.filter((p) => p.id !== deleteTarget.pub.id));
+      } else {
+        await deletePublicationsBatch(deleteTarget.ids);
+        const removed = new Set(deleteTarget.ids);
+        setPublications((prev) => prev.filter((p) => !removed.has(p.id)));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת הפרסום.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const effectiveConnected = Boolean(metaStatus?.connected);
@@ -548,16 +583,31 @@ export function AdminPublicationsPage() {
       </div>
 
       {/* Campaign List Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500">מעקב אחר קמפיינים, מודעות רכב בלוחות ורשתות חברתיות, תקציב ולידים.</p>
-        <button
-          type="button"
-          onClick={() => setShowAdd((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          פרסום / קמפיין ידני
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && endedPublications.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteTarget({ mode: 'ended', ids: endedPublications.map((p) => p.id) });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              מחק פרסומים שהסתיימו ({endedPublications.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAdd((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            פרסום / קמפיין ידני
+          </button>
+        </div>
       </div>
 
       {showAdd && (
@@ -692,6 +742,7 @@ export function AdminPublicationsPage() {
                   <th className="px-4 py-3">תקציב</th>
                   <th className="px-4 py-3">לידים (אתר + ידני)</th>
                   <th className="px-4 py-3">סטטוס</th>
+                  {isAdmin && <th className="px-4 py-3 text-left">מחיקה</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -759,6 +810,21 @@ export function AdminPublicationsPage() {
                           ))}
                         </select>
                       </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3 text-left">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget({ mode: 'single', pub });
+                            }}
+                            title="מחק פרסום"
+                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -773,6 +839,26 @@ export function AdminPublicationsPage() {
         isOpen={Boolean(adModalVehicle)}
         onClose={() => setAdModalVehicle(null)}
         onPublicationSaved={() => void load()}
+      />
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'ended'
+            ? `מחיקת ${deleteTarget.ids.length} פרסומים שהסתיימו`
+            : 'מחיקת פרסום'
+        }
+        description={
+          deleteTarget?.mode === 'ended'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} פרסומים וקמפיינים בסטטוס "הסתיים".`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את הפרסום "${deleteTarget.pub.title}"?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
       />
     </div>
   );

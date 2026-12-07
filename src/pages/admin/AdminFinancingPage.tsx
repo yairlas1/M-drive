@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
-import { MessageSquareReply, CheckCircle2, Phone } from 'lucide-react';
+import { MessageSquareReply, CheckCircle2, Phone, Trash2 } from 'lucide-react';
 import {
   fetchAllFinancingRequests,
   updateFinancingRequest,
   createCrmActivity,
+  deleteFinancingRequest,
+  deleteFinancingRequestsBatch,
 } from '../../services/firestoreService';
 import { useAuth } from '../../contexts/AuthContext';
 import { DirectReplyModal } from '../../components/admin/DirectReplyModal';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import {
   FinancingRequest,
   FinancingStatus,
@@ -16,10 +19,17 @@ import {
 } from '../../types/mdrive';
 
 export function AdminFinancingPage() {
-  const { user, profile } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const [requests, setRequests] = useState<FinancingRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [replyItem, setReplyItem] = useState<FinancingRequest | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; item: FinancingRequest }
+    | { mode: 'handled'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchAllFinancingRequests(100)
@@ -61,13 +71,55 @@ export function AdminFinancingPage() {
     setReplyItem((prev) => (prev ? { ...prev, ...updates } : null));
   };
 
+  const handledRequests = requests.filter(
+    (r) => r.status === 'approved' || r.status === 'declined'
+  );
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deleteFinancingRequest(deleteTarget.item.id);
+        setRequests((prev) => prev.filter((r) => r.id !== deleteTarget.item.id));
+      } else {
+        await deleteFinancingRequestsBatch(deleteTarget.ids);
+        const removed = new Set(deleteTarget.ids);
+        setRequests((prev) => prev.filter((r) => !removed.has(r.id)));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת בקשת המימון.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const statusOptions = Object.entries(FINANCING_STATUS_LABELS).map(([value, label]) => ({
     value,
     label,
   }));
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div className="space-y-4">
+      {isAdmin && handledRequests.length > 0 && (
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteError(null);
+              setDeleteTarget({ mode: 'handled', ids: handledRequests.map((r) => r.id) });
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            מחק בקשות שטופלו ({handledRequests.length})
+          </button>
+        </div>
+      )}
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
       {loading ? (
         <div className="p-8 text-center text-sm text-slate-500">טוען בקשות מימון...</div>
       ) : requests.length === 0 ? (
@@ -149,14 +201,29 @@ export function AdminFinancingPage() {
                       </select>
                     </td>
                     <td className="px-4 py-3 text-left">
-                      <button
-                        type="button"
-                        onClick={() => setReplyItem(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        <MessageSquareReply className="w-3.5 h-3.5" />
-                        {item.staffReply ? 'עדכן תגובה' : 'השב ללקוח'}
-                      </button>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReplyItem(item)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          <MessageSquareReply className="w-3.5 h-3.5" />
+                          {item.staffReply ? 'עדכן תגובה' : 'השב ללקוח'}
+                        </button>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget({ mode: 'single', item });
+                            }}
+                            title="מחק בקשת מימון"
+                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
                 );
@@ -165,6 +232,7 @@ export function AdminFinancingPage() {
           </table>
         </div>
       )}
+      </div>
 
       {replyItem && (
         <DirectReplyModal
@@ -184,6 +252,26 @@ export function AdminFinancingPage() {
           onSaveReply={handleSaveReply}
         />
       )}
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'handled'
+            ? `מחיקת ${deleteTarget.ids.length} בקשות מימון שטופלו`
+            : 'מחיקת בקשת מימון'
+        }
+        description={
+          deleteTarget?.mode === 'handled'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} בקשות מימון בסטטוס "אושר" או "נדחה".`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את בקשת המימון של ${deleteTarget.item.fullName}?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }

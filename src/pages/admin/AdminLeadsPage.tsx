@@ -10,6 +10,7 @@ import {
   PlusCircle,
   AlertCircle,
   X,
+  Trash2,
 } from 'lucide-react';
 import {
   fetchAllLeads,
@@ -19,10 +20,13 @@ import {
   createCrmActivity,
   importSocialInquiries,
   createManualSocialLead,
+  deleteLead,
+  deleteLeadsBatch,
 } from '../../services/firestoreService';
 import { syncMetaInquiries } from '../../lib/api';
 import { useAuth } from '../../contexts/AuthContext';
 import { DirectReplyModal } from '../../components/admin/DirectReplyModal';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import {
   Lead,
   LeadSource,
@@ -34,7 +38,7 @@ import {
 } from '../../types/mdrive';
 
 export function AdminLeadsPage() {
-  const { user, profile } = useAuth();
+  const { user, profile, isAdmin } = useAuth();
   const [leads, setLeads] = useState<Lead[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [search, setSearch] = useState('');
@@ -42,6 +46,13 @@ export function AdminLeadsPage() {
   const [sourceFilter, setSourceFilter] = useState<LeadSource | 'all'>('all');
   const [loading, setLoading] = useState(true);
   const [replyLead, setReplyLead] = useState<Lead | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; lead: Lead }
+    | { mode: 'handled'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Sync & manual social lead state
   const [syncing, setSyncing] = useState(false);
@@ -184,6 +195,33 @@ export function AdminLeadsPage() {
     }
   };
 
+  const handledLeads = leads.filter(
+    (l) => l.status === 'closed_won' || l.status === 'closed_lost'
+  );
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deleteLead(deleteTarget.lead.id);
+        setLeads((prev) => prev.filter((l) => l.id !== deleteTarget.lead.id));
+        setBanner({ type: 'success', text: `הליד של ${deleteTarget.lead.fullName} נמחק בהצלחה.` });
+      } else {
+        const count = await deleteLeadsBatch(deleteTarget.ids);
+        const removedSet = new Set(deleteTarget.ids);
+        setLeads((prev) => prev.filter((l) => !removedSet.has(l.id)));
+        setBanner({ type: 'success', text: `נמחקו ${count} לידים שטופלו ונסגרו.` });
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת הליד.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const filtered = leads.filter((l) => {
     if (statusFilter !== 'all' && l.status !== statusFilter) return false;
     if (sourceFilter !== 'all' && l.source !== sourceFilter) return false;
@@ -251,6 +289,19 @@ export function AdminLeadsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && handledLeads.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteTarget({ mode: 'handled', ids: handledLeads.map((l) => l.id) });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              נקה לידים שטופלו ({handledLeads.length})
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void handleSyncMeta()}
@@ -479,6 +530,19 @@ export function AdminLeadsPage() {
                               המר ללקוח
                             </button>
                           )}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDeleteError(null);
+                                setDeleteTarget({ mode: 'single', lead });
+                              }}
+                              title="מחק ליד"
+                              className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -508,6 +572,26 @@ export function AdminLeadsPage() {
           onSaveReply={handleSaveReply}
         />
       )}
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'handled'
+            ? `מחיקת ${deleteTarget.ids.length} לידים שטופלו`
+            : 'מחיקת ליד'
+        }
+        description={
+          deleteTarget?.mode === 'handled'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} לידים בסטטוס "נסגר בהצלחה" או "לא רלוונטי". לא ניתן לבטל פעולה זו.`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את הליד של ${deleteTarget.lead.fullName} (${deleteTarget.lead.phone})?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }

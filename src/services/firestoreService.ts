@@ -6,6 +6,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  writeBatch,
   query,
   where,
   orderBy,
@@ -1072,4 +1073,124 @@ export async function createManualSocialLead(input: {
     handleFirestoreError(error, OperationType.CREATE, `leads/${leadId}`);
   }
 }
+
+// ---------------------------------------------------------
+// Admin Delete & Handled-Items Cleanup Helpers
+// ---------------------------------------------------------
+async function deleteCollectionIdsInChunks(collectionName: string, ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const chunkSize = 400;
+  try {
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      const slice = ids.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const id of slice) {
+        batch.delete(doc(db, collectionName, id));
+      }
+      await batch.commit();
+    }
+    return ids.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, collectionName);
+  }
+}
+
+export async function deleteLead(leadId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'leads', leadId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `leads/${leadId}`);
+  }
+}
+
+export async function deleteLeadsBatch(leadIds: string[]): Promise<number> {
+  return deleteCollectionIdsInChunks('leads', leadIds);
+}
+
+export async function deleteTradeInRequest(requestId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'trade_in_requests', requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `trade_in_requests/${requestId}`);
+  }
+}
+
+export async function deleteTradeInRequestsBatch(requestIds: string[]): Promise<number> {
+  return deleteCollectionIdsInChunks('trade_in_requests', requestIds);
+}
+
+export async function deleteFinancingRequest(requestId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'financing_requests', requestId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `financing_requests/${requestId}`);
+  }
+}
+
+export async function deleteFinancingRequestsBatch(requestIds: string[]): Promise<number> {
+  return deleteCollectionIdsInChunks('financing_requests', requestIds);
+}
+
+export async function deleteCrmActivity(activityId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'crm_activities', activityId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `crm_activities/${activityId}`);
+  }
+}
+
+export async function deleteCrmActivitiesBatch(activityIds: string[]): Promise<number> {
+  return deleteCollectionIdsInChunks('crm_activities', activityIds);
+}
+
+export async function deleteDeal(dealId: string): Promise<void> {
+  try {
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'deals', dealId));
+    batch.delete(doc(db, 'deal_private_profits', dealId));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `deals/${dealId}`);
+  }
+}
+
+export async function deleteDealsBatch(dealIds: string[]): Promise<number> {
+  if (dealIds.length === 0) return 0;
+  const chunkSize = 200; // 2 deletes per deal = 400 ops max per batch
+  try {
+    for (let i = 0; i < dealIds.length; i += chunkSize) {
+      const slice = dealIds.slice(i, i + chunkSize);
+      const batch = writeBatch(db);
+      for (const id of slice) {
+        batch.delete(doc(db, 'deals', id));
+        batch.delete(doc(db, 'deal_private_profits', id));
+      }
+      await batch.commit();
+    }
+    return dealIds.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, 'deals');
+  }
+}
+
+export async function deletePublication(publicationId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'publications', publicationId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `publications/${publicationId}`);
+  }
+}
+
+export async function deletePublicationsBatch(publicationIds: string[]): Promise<number> {
+  return deleteCollectionIdsInChunks('publications', publicationIds);
+}
+
+export async function deleteCustomer(customerId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'customers', customerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `customers/${customerId}`);
+  }
+}
+
 

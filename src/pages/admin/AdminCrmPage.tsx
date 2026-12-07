@@ -1,12 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { CheckSquare, Square, Plus } from 'lucide-react';
+import { CheckSquare, Square, Plus, Trash2 } from 'lucide-react';
 import {
   fetchCrmActivities,
   fetchAllCustomers,
   fetchAllLeads,
   createCrmActivity,
   toggleCrmActivity,
+  deleteCrmActivity,
+  deleteCrmActivitiesBatch,
 } from '../../services/firestoreService';
+import { useAuth } from '../../contexts/AuthContext';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import type { CrmActivity, CrmActivityType, Customer, Lead } from '../../types/mdrive';
 
 const ACTIVITY_LABELS: Record<CrmActivityType, string> = {
@@ -18,6 +22,7 @@ const ACTIVITY_LABELS: Record<CrmActivityType, string> = {
 };
 
 export function AdminCrmPage() {
+  const { isAdmin } = useAuth();
   const [activities, setActivities] = useState<CrmActivity[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -29,6 +34,14 @@ export function AdminCrmPage() {
   const [summary, setSummary] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; activity: CrmActivity }
+    | { mode: 'completed'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -75,6 +88,29 @@ export function AdminCrmPage() {
     const next = !act.completed;
     await toggleCrmActivity(act, next);
     setActivities((prev) => prev.map((a) => (a.id === act.id ? { ...a, completed: next } : a)));
+  };
+
+  const completedActivities = activities.filter((a) => a.completed);
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deleteCrmActivity(deleteTarget.activity.id);
+        setActivities((prev) => prev.filter((a) => a.id !== deleteTarget.activity.id));
+      } else {
+        await deleteCrmActivitiesBatch(deleteTarget.ids);
+        const removed = new Set(deleteTarget.ids);
+        setActivities((prev) => prev.filter((a) => !removed.has(a.id)));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת פעילות ה-CRM.');
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -148,6 +184,28 @@ export function AdminCrmPage() {
       </form>
 
       <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        {isAdmin && completedActivities.length > 0 && (
+          <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+            <span className="text-xs text-slate-600">
+              {completedActivities.length} משימות סומנו כבוצעו
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteTarget({
+                  mode: 'completed',
+                  ids: completedActivities.map((a) => a.id),
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              נקה משימות שטופלו ({completedActivities.length})
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="p-8 text-center text-sm text-slate-500">טוען פעילויות CRM...</div>
         ) : activities.length === 0 ? (
@@ -179,12 +237,45 @@ export function AdminCrmPage() {
                       </p>
                     </div>
                   </div>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteError(null);
+                        setDeleteTarget({ mode: 'single', activity: act });
+                      }}
+                      title="מחק פעילות"
+                      className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
         )}
       </div>
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'completed'
+            ? `מחיקת ${deleteTarget.ids.length} משימות שטופלו`
+            : 'מחיקת פעילות CRM'
+        }
+        description={
+          deleteTarget?.mode === 'completed'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} פעילויות ומשימות CRM שכבר הושלמו.`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את הפעילות "${deleteTarget.activity.summary}"?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }

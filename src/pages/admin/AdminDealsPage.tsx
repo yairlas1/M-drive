@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Handshake, Lock } from 'lucide-react';
+import { Plus, Handshake, Lock, Trash2 } from 'lucide-react';
 import {
   fetchAllDeals,
   fetchDealPrivateProfits,
@@ -8,8 +8,11 @@ import {
   fetchVehiclePrivateFinancial,
   createDeal,
   updateDealStatus,
+  deleteDeal,
+  deleteDealsBatch,
 } from '../../services/firestoreService';
 import { useAuth } from '../../contexts/AuthContext';
+import { ConfirmDeleteDialog } from '../../components/admin/ConfirmDeleteDialog';
 import {
   Deal,
   DealPrivateProfit,
@@ -23,13 +26,20 @@ import {
 } from '../../types/mdrive';
 
 export function AdminDealsPage() {
-  const { canViewProfit } = useAuth();
+  const { canViewProfit, isAdmin } = useAuth();
   const [deals, setDeals] = useState<Deal[]>([]);
   const [profitsMap, setProfitsMap] = useState<Record<string, DealPrivateProfit>>({});
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { mode: 'single'; deal: Deal }
+    | { mode: 'cancelled'; ids: string[] }
+    | null
+  >(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [vehicleId, setVehicleId] = useState('');
   const [customerId, setCustomerId] = useState('');
@@ -124,22 +134,60 @@ export function AdminDealsPage() {
     setDeals((prev) => prev.map((d) => (d.id === deal.id ? { ...d, status: nextStatus } : d)));
   };
 
+  const cancelledDeals = deals.filter((d) => d.status === 'cancelled');
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      if (deleteTarget.mode === 'single') {
+        await deleteDeal(deleteTarget.deal.id);
+        setDeals((prev) => prev.filter((d) => d.id !== deleteTarget.deal.id));
+      } else {
+        await deleteDealsBatch(deleteTarget.ids);
+        const removed = new Set(deleteTarget.ids);
+        setDeals((prev) => prev.filter((d) => !removed.has(d.id)));
+      }
+      setDeleteTarget(null);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : 'שגיאה במחיקת העסקה.');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const availableVehicles = vehicles.filter((v) => v.status !== 'sold');
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-slate-500">
           סגירת עסקה מעדכנת אוטומטית את סטטוס הרכב במלאי ושומרת חישוב רווחיות למורשים בלבד.
         </p>
-        <button
-          type="button"
-          onClick={() => setShowCreate((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          פתיחת עסקה חדשה
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && cancelledDeals.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteTarget({ mode: 'cancelled', ids: cancelledDeals.map((d) => d.id) });
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              מחק עסקאות שבוטלו ({cancelledDeals.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowCreate((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            פתיחת עסקה חדשה
+          </button>
+        </div>
       </div>
 
       {showCreate && (
@@ -335,6 +383,7 @@ export function AdminDealsPage() {
                     </th>
                   )}
                   <th className="px-4 py-3">סטטוס</th>
+                  {isAdmin && <th className="px-4 py-3 text-left">מחיקה</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -369,6 +418,21 @@ export function AdminDealsPage() {
                           ))}
                         </select>
                       </td>
+                      {isAdmin && (
+                        <td className="px-4 py-3 text-left">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget({ mode: 'single', deal });
+                            }}
+                            title="מחק עסקה / הצעה"
+                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-red-50 hover:border-red-200 text-slate-400 hover:text-red-600 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}
@@ -377,6 +441,26 @@ export function AdminDealsPage() {
           </div>
         )}
       </div>
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.mode === 'cancelled'
+            ? `מחיקת ${deleteTarget.ids.length} עסקאות שבוטלו`
+            : 'מחיקת עסקה / הצעת מחיר'
+        }
+        description={
+          deleteTarget?.mode === 'cancelled'
+            ? `פעולה זו תמחק לצמיתות ${deleteTarget.ids.length} עסקאות שבוטלו כולל נתוני הרווחיות המקושרים אליהן.`
+            : deleteTarget
+              ? `האם למחוק לצמיתות את העסקה עבור ${deleteTarget.deal.vehicleTitle} (${deleteTarget.deal.customerName})?`
+              : ''
+        }
+        busy={deleting}
+        error={deleteError}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => !deleting && setDeleteTarget(null)}
+      />
     </div>
   );
 }
